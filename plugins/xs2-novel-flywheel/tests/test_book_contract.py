@@ -115,6 +115,16 @@ def test_writing_contextual_review_and_revision_share_the_contract_file():
                         assert module().model_view({'book_contract': contract}, role)['book_contract'] == contract
                     else:
                         assert 'book_contract' in n['first_message']
+                elif n['id'] == 'agent_golden_three_reader':
+                    import re
+                    assert set(re.findall(r'\{\{(\w+)\}\}', n['first_message'])) == {'golden_input'}
+                elif n['id'] == 'agent_zhuque_rounds':
+                    assert n['node_params']['zhuque_rounds_input'] == 'zhuque_round_input'
+                elif n['id'].startswith('agent_continuity_') or n['id'] == 'agent_development_writer':
+                    key = ('development_input' if n['id'] == 'agent_development_writer'
+                           else n['id'].removeprefix('agent_') + '_input')
+                    assert '{{' + key + '}}' in n['first_message']
+                    assert any(v['key'] == key and v['type'] == 'file' for v in d['variables'])
                 elif n['id']=='agent_sw':
                     default=next(v['default'] for v in d['variables'] if v['key']=='single_writer_context')
                     assert '{{single_writer_context}}' in n['first_message'] and '{{book_contract_file}}' in default

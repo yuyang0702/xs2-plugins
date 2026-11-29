@@ -30,6 +30,7 @@ EXPECTED_SCRIPT_LIBRARIES = {
     "multi_scene",
     "character_review",
     "manuscript_quality",
+    "manuscript_continuity",
     "production_guard",
     "story_support",
     "manuscript_export",
@@ -79,11 +80,16 @@ def test_polish_target_word_count_is_a_bound_input_instead_of_an_empty_template(
     spec = importlib.util.spec_from_file_location('polish_target_parameters', path)
     production = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(production)
-    state = {'mode':'short', 'values':{'chapter_number':'0001', 'target_word_count':'4800-5200'}}
-    parameters = production.parameters(state, workflow)
-    node = next(node for node in workflow['nodes'] if node['id'] == 'agent_pl')
-    message = asyncio.run(resolve_placeholders(node['first_message'], parameters, workflow['variables'], str(tmp_path)))
-    assert '本章目标字数：4800-5200' in message
+    nodes = {node['id']: node for node in workflow['nodes']}
+    argv = nodes['script_local_prepare']['node_params']['script_argv']
+    assert argv[argv.index('--target') + 1] == '{{target_word_count}}'
+    assert '--advisory-length' in argv
+    for mode, target in [('short', '4371-4593'), ('long', '2157-2351')]:
+        state = {'mode': mode, 'values': {'chapter_number': '0001', 'target_word_count': target}}
+        parameters = production.parameters(state, workflow)
+        message = asyncio.run(resolve_placeholders(nodes['agent_pl']['first_message'], parameters,
+                                                   workflow['variables'], str(tmp_path)))
+        assert f'本章参考字数：{target}' in message
 
 
 def test_manifest_is_resource_only() -> None:
@@ -91,7 +97,7 @@ def test_manifest_is_resource_only() -> None:
         (PLUGIN_ROOT / "extension.toml").read_text(encoding="utf-8")
     )
     assert manifest["extension"]["id"] == "xs2-novel-flywheel"
-    assert manifest["extension"]["version"] == "0.1.13"
+    assert manifest["extension"]["api_version"] == "1"
     assert "backend" not in manifest["extension"]
     assert "installation" not in manifest
     assert "lifecycle" not in manifest
@@ -259,11 +265,13 @@ def test_agents_inherit_core_main_model() -> None:
     agents = _json(resources / "agents.json")["agents"]
 
     assert all("model" not in definition for definition in agents.values())
+    overrides = {}
     for definition_path in (resources / "workflows").glob("*/definition.json"):
         definition = _json(definition_path)
         for node in definition.get("nodes", []):
-            if node.get("node_type") == "agent":
-                assert not node.get("model_override")
+            if node.get("node_type") == "agent" and node.get("model_override"):
+                overrides[(definition["workflow_id"], node["id"])] = node["model_override"]
+    assert overrides == {("polish", "agent_zhuque_rounds"): "lingsuan-google:gemini-4-carbon"}
 
 
 def test_workflow_agents_do_not_define_model_budgets() -> None:

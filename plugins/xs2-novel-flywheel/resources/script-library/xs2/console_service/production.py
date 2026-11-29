@@ -148,6 +148,28 @@ def verified_delivery(root, manifest):
 def _verify_completion(root, state, stage, task):
     nodes = task.get('node_states') or {}
     values = task.get('parameter_values') or {}
+    checkpoint = state.get('automaticCheckpoint') or {}
+    restoring_mvp = stage == 'mvp' and checkpoint.get('stage') == stage
+    if restoring_mvp:
+        recovery_checkpoint().verify(root, state, task)
+    if stage in ('mvp','polish') and task.get('task_id'):
+        number = chapter(state)
+        module = length_quality().handoff()
+        marker, folder = module.locations(number, task['task_id'])
+        current = module.read(module.file(root, marker))
+        versioned = execution_guard().uses_handoff(task)
+        if versioned and current.get('writer' if stage == 'mvp' else 'polish') != task['task_id']:
+            raise ValueError('当前交稿不属于本次任务')
+        if stage == 'mvp' and current.get('writer') == task['task_id']:
+            if (current['phase'] != 'written' or nodes.get('script_production_finish', {}).get('status') != 'completed'
+                    or module.digest(module.file(root, folder + '/writer.md')) != current.get('source_sha256')):
+                raise ValueError('本次写作尚未完成新稿交接')
+            return
+        if stage == 'polish' and current.get('polish') == task['task_id']:
+            if (current['phase'] != 'published' or nodes.get('script_production_finish', {}).get('status') != 'completed'
+                    or module.digest(module.file(root, f'story/{number}/chapter.md')) != current.get('approved_sha256')):
+                raise ValueError('本次通过审核的正文尚未签发')
+            return
     if (stage == 'polish' and values.get('revision_dir') and values.get('zhuque_round_mode') in ('yes','no')
             and (nodes.get('script_local_commit') or {}).get('status') != 'completed'):
         raise ValueError('本次正文尚未完成签发，不能用原有书稿代替本次结果。')
@@ -157,9 +179,7 @@ def _verify_completion(root, state, stage, task):
         local=importlib.util.module_from_spec(spec);spec.loader.exec_module(local)
         local.verify_attempt(root,task)
         return
-    checkpoint = state.get('automaticCheckpoint') or {}
-    if stage == 'mvp' and checkpoint.get('stage') == stage:
-        recovery_checkpoint().verify(root, state, task)
+    if restoring_mvp:
         return
     focused = (task.get('node_states') or {}).get('script_focused_commit') or {}
     if stage == 'polish' and focused.get('status') == 'completed':
@@ -526,11 +546,18 @@ def _keep_audited_draft(root, state, task):
 
 
 def recovery_action(state, stage, task, *, root=None):
+    action = _recovery_action(state, stage, task, root=root)
+    if (action and action.get('action') == 'advance' and root is not None
+            and state.get('productionLaunchLease')):
+        execution_guard().release_launch(root, state, stage)
+    return action
+
+
+def _recovery_action(state, stage, task, *, root=None):
     """Bounded, durable relaunch for known execution failures, never content."""
     if stage not in STAGES or task.get('status') != 'failed' or not task.get('task_id'):
         return None
     if root is not None:
-        if state.get('productionLaunchLease'):execution_guard().release_launch(root,state,stage)
         record_stage(root, state, stage, 'stage_failed', task)
         run_control().observe(root,state,stage,task)
     if stage == 'character':

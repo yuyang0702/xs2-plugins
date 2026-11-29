@@ -298,5 +298,14 @@ def verify(root,state,task,require_tail=True):
     if final!=body or read(root,'cache/si/body.json').get('body')!=body:
         raise ValueError('恢复成稿与最终渲染的正文不一致')
     expected=(body.rstrip()+'\n').replace('\n',os.linesep).encode('utf-8')
-    if common._path(root,f'story/{checkpoint["chapter"]}/chapter.md').read_bytes()!=expected:
+    number=checkpoint['chapter']
+    relative=f'story/{number}/chapter.md'
+    production=g.load('checkpoint_execution_guard', g.BASE/'production_guard/production_guard.py')
+    if production.uses_handoff(task):
+        _,folder=production.chapter_handoff().locations(number,task['task_id'])
+        relative=folder+'/writer.md'
+        if task.get('parameter_values',{}).get('handoff_writer_body')!=relative:
+            raise ValueError('恢复交稿路径不属于本次写作任务')
+    rendered=common._path(root,relative)
+    if not rendered.is_file() or rendered.read_bytes()!=expected:
         raise ValueError('恢复渲染正文与新核验稿不一致')

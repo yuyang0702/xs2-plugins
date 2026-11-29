@@ -74,6 +74,7 @@ def test_every_paid_role_is_downstream_of_preflight_and_its_budget(stage):
     assert not WorkflowDef.from_dict(d).validate()
     assert all(e['target']=='script_production_start' for e in d['edges'] if e['source']=='__start__')
     assert all(e['source']=='script_production_finish' for e in d['edges'] if e['target']=='__end__')
+    chapter = '{{chapter_number}}' if any(v['key'] == 'chapter_number' for v in d['variables']) else '0001'
     for n in d['nodes']:
         if n['node_type']!='agent':continue
         incoming=[e['source'] for e in d['edges'] if e['target']==n['id']]
@@ -83,7 +84,12 @@ def test_every_paid_role_is_downstream_of_preflight_and_its_budget(stage):
             assert [e['source'] for e in d['edges'] if e['target']=='script_reuse_observation'] == ['script_review_source']
             assert {'script_validate_observation','script_validate_cached_observation'} == {
                 e['source'] for e in d['edges'] if e['target']=='script_budget_agent_arb'}
-        assert incoming==['script_budget_'+n['id']]
+        assert len(incoming) == 1
+        budget = next(candidate for candidate in d['nodes'] if candidate['id'] == incoming[0])
+        params = budget['node_params']
+        assert budget['node_type'] == 'script' and params['script_group'] == 'xs2'
+        assert params['script_name'] == 'production_guard'
+        assert params['script_argv'] == ['budget', '--stage', stage, '--chapter', chapter, '--node', n['id']]
         if stage in {'build', 'character', 'story-plan'} or n['agent_type'] in {
             'novel-single-writer', 'novel-multi-scene-writer',
         }:
@@ -136,6 +142,10 @@ def test_generated_reader_feedback_paths_are_not_frozen_as_author_inputs():
 
 def test_production_wiring_idempotent_and_preserves_models(tmp_path):
     target=tmp_path/'plugin';shutil.copytree(PLUGIN,target,ignore=shutil.ignore_patterns('__pycache__','.pytest_cache','data','vendor'))
+    polish = target / 'resources/workflows/polish/definition.json'
+    graph = json.loads(polish.read_bytes())
+    graph['execution_schemes'].append({'id': 'development', 'name': '续写', 'selected_node_ids': ['agent_development_writer']})
+    polish.write_text(json.dumps(graph, ensure_ascii=False), encoding='utf-8')
     paths=[target/'resources/prompts.json',*[target/f'resources/workflows/{s}/definition.json' for s in STAGES]]
     models={str(p):{n['id']:n.get('model_override') for n in json.loads(p.read_text(encoding='utf-8-sig')).get('nodes',[])} for p in paths[1:]}
     command=[sys.executable,str(target/'tools/wire_production_p0.py')]
@@ -143,3 +153,6 @@ def test_production_wiring_idempotent_and_preserves_models(tmp_path):
     subprocess.run(command,check=True,capture_output=True)
     assert first=={str(p):p.read_bytes() for p in paths}
     assert models=={str(p):{n['id']:n.get('model_override') for n in json.loads(p.read_text(encoding='utf-8-sig'))['nodes']} for p in paths[1:]}
+    scheme = next(s for s in json.loads(polish.read_bytes())['execution_schemes'] if s['id'] == 'development')
+    assert scheme['selected_node_ids'] == ['script_production_start', 'script_production_finish',
+                                           'script_budget_development', 'agent_development_writer']

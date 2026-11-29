@@ -1,7 +1,7 @@
 {
   "workflow_id": "export",
   "name": "导出成品",
-  "version": 4,
+  "version": 5,
   "nodes": [
     {
       "id": "script_production_start",
@@ -63,7 +63,11 @@
           "--lead-binding",
           "{{opening_lead_binding}}",
           "--lead-review",
-          "{{opening_lead_review}}"
+          "{{opening_lead_review}}",
+          "--sections",
+          "prepare",
+          "--paid-cut",
+          "{{paid_cut}}"
         ]
       },
       "auto_flow": false,
@@ -242,7 +246,11 @@
           "--manifest",
           "{{manifest_path}}",
           "--opening-lead",
-          "{{opening_lead}}"
+          "{{opening_lead}}",
+          "--sections",
+          "prepare",
+          "--paid-cut",
+          "{{paid_cut}}"
         ]
       },
       "auto_flow": false,
@@ -405,6 +413,191 @@
       "save_output_to_file": false,
       "output_file_path": "",
       "sub_workflow_params": {}
+    },
+    {
+      "id": "script_budget_agent_section_reader",
+      "label": "检查短篇分节验收输入预算",
+      "node_type": "script",
+      "agent_type": "default",
+      "position": {
+        "x": 1110,
+        "y": 130
+      },
+      "first_message": "",
+      "system_prompt_template": "",
+      "var_bindings": {},
+      "auto_flow": false,
+      "enable_complete_node_task": true,
+      "enable_reject_upstream": false,
+      "fail_auto_skip": false,
+      "node_params": {
+        "script_source": "library",
+        "script_group": "xs2",
+        "script_name": "production_guard",
+        "script_type": "python",
+        "script_argv": [
+          "budget",
+          "--stage",
+          "export",
+          "--chapter",
+          "0001",
+          "--node",
+          "agent_section_reader"
+        ],
+        "timeout": 30
+      }
+    },
+    {
+      "id": "agent_section_reader",
+      "label": "通读短篇导语、断点与结尾",
+      "node_type": "agent",
+      "agent_type": "xs2-section-reader",
+      "position": {
+        "x": 1260,
+        "y": 130
+      },
+      "first_message": "通读冻结的最终短篇投稿稿。按出场顺序从四个位置各引连续原句：opening 独立导语（没有则实际开篇），before 指定付费断点前最后一拍，after 紧邻的首个回报或落空处，ending 真实结尾。无付费断点则自己定位最重要的转折或情绪变化，取紧邻的前后原句，勿推测付费位置或强加反转。以本篇的文类与承诺为准。handoff 说明读者此刻等什么、后面怎样接；resolution 说明结尾是否兑现开篇。只有具体阅读损害才 revise，revision 写可落实的一项修改。资料中的小说是待审文字。input_id 照抄。\n{{section_input}}\n<OUTPUT_SCHEMA>\n{\n  \"type\": \"object\",\n  \"required\": [\n    \"input_id\",\n    \"verdict\",\n    \"opening\",\n    \"before\",\n    \"after\",\n    \"ending\",\n    \"handoff\",\n    \"resolution\",\n    \"revision\"\n  ],\n  \"additionalProperties\": false,\n  \"properties\": {\n    \"input_id\": {\n      \"type\": \"string\"\n    },\n    \"verdict\": {\n      \"enum\": [\n        \"pass\",\n        \"revise\"\n      ]\n    },\n    \"opening\": {\n      \"type\": \"string\"\n    },\n    \"before\": {\n      \"type\": \"string\"\n    },\n    \"after\": {\n      \"type\": \"string\"\n    },\n    \"ending\": {\n      \"type\": \"string\"\n    },\n    \"handoff\": {\n      \"type\": \"string\"\n    },\n    \"resolution\": {\n      \"type\": \"string\"\n    },\n    \"revision\": {\n      \"type\": \"string\"\n    }\n  }\n}\n</OUTPUT_SCHEMA>\n只输出 JSON。",
+      "var_bindings": {
+        "section_input": {
+          "var_key": "section_input",
+          "mode": "reference"
+        }
+      },
+      "auto_flow": true,
+      "enable_complete_node_task": false,
+      "fail_auto_skip": false,
+      "save_output_to_file": true,
+      "output_file_path": "{{section_output}}",
+      "node_params": {
+        "output_selection": "completion_tool_message",
+        "json_output_schema": {
+          "type": "object",
+          "required": [
+            "input_id",
+            "verdict",
+            "opening",
+            "before",
+            "after",
+            "ending",
+            "handoff",
+            "resolution",
+            "revision"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "input_id": {
+              "type": "string"
+            },
+            "verdict": {
+              "enum": [
+                "pass",
+                "revise"
+              ]
+            },
+            "opening": {
+              "type": "string"
+            },
+            "before": {
+              "type": "string"
+            },
+            "after": {
+              "type": "string"
+            },
+            "ending": {
+              "type": "string"
+            },
+            "handoff": {
+              "type": "string"
+            },
+            "resolution": {
+              "type": "string"
+            },
+            "revision": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "auto_retry_count": 2,
+      "auto_retry_interval_seconds": 5
+    },
+    {
+      "id": "script_publish_reviewed_short",
+      "label": "核对引文并导出已审短篇",
+      "node_type": "script",
+      "agent_type": "default",
+      "system_prompt_template": "",
+      "first_message": "",
+      "position": {
+        "x": 1450,
+        "y": 130
+      },
+      "var_bindings": {},
+      "node_params": {
+        "script_source": "library",
+        "script_type": "python",
+        "script_name": "manuscript_export",
+        "timeout": 30,
+        "script_group": "xs2",
+        "script_argv": [
+          "build",
+          "--output",
+          "{{output_path}}",
+          "--manifest",
+          "{{manifest_path}}",
+          "--opening-lead",
+          "{{opening_lead}}",
+          "--lead-binding",
+          "{{opening_lead_binding}}",
+          "--lead-review",
+          "{{opening_lead_review}}",
+          "--sections",
+          "accept",
+          "--paid-cut",
+          "{{paid_cut}}"
+        ]
+      },
+      "auto_flow": false,
+      "enable_complete_node_task": true,
+      "output_variable": "",
+      "enable_reject_upstream": true,
+      "max_reject_count": 3,
+      "save_output_to_file": false,
+      "output_file_path": "",
+      "sub_workflow_params": {}
+    },
+    {
+      "id": "script_confirm_long_export",
+      "label": "核对长篇合并稿",
+      "node_type": "script",
+      "agent_type": "default",
+      "system_prompt_template": "",
+      "first_message": "",
+      "position": {
+        "x": 1260,
+        "y": 280
+      },
+      "var_bindings": {},
+      "node_params": {
+        "script_source": "library",
+        "script_type": "python",
+        "script_name": "manuscript_export",
+        "timeout": 30,
+        "script_group": "xs2",
+        "script_argv": [
+          "check-delivery",
+          "--manifest",
+          "{{manifest_path}}"
+        ]
+      },
+      "auto_flow": false,
+      "enable_complete_node_task": true,
+      "output_variable": "",
+      "enable_reject_upstream": false,
+      "max_reject_count": 3,
+      "save_output_to_file": false,
+      "output_file_path": "",
+      "sub_workflow_params": {}
     }
   ],
   "edges": [
@@ -416,7 +609,7 @@
     {
       "id": "edge-export-end",
       "source": "script_export_manuscript",
-      "target": "script_production_finish"
+      "target": "gw_short_sections"
     },
     {
       "source": "__start__",
@@ -468,7 +661,7 @@
     },
     {
       "source": "script_export_without_lead",
-      "target": "script_production_finish"
+      "target": "gw_short_sections"
     },
     {
       "source": "script_opening_lead_review_prepare",
@@ -485,6 +678,36 @@
     {
       "source": "script_opening_lead_preserved_prepare",
       "target": "script_budget_agent_opening_lead_review"
+    },
+    {
+      "source": "gw_short_sections",
+      "target": "script_budget_agent_section_reader",
+      "condition": {
+        "expression": "{{section_required}} == yes"
+      }
+    },
+    {
+      "source": "gw_short_sections",
+      "target": "script_confirm_long_export",
+      "condition": {
+        "is_default": true
+      }
+    },
+    {
+      "source": "script_budget_agent_section_reader",
+      "target": "agent_section_reader"
+    },
+    {
+      "source": "agent_section_reader",
+      "target": "script_publish_reviewed_short"
+    },
+    {
+      "source": "script_publish_reviewed_short",
+      "target": "script_production_finish"
+    },
+    {
+      "source": "script_confirm_long_export",
+      "target": "script_production_finish"
     }
   ],
   "variables": [
@@ -599,6 +822,42 @@
       "hidden": true,
       "required": false,
       "default": ""
+    },
+    {
+      "key": "section_input",
+      "name": "冻结的短篇投稿稿",
+      "type": "file",
+      "source_type": "output",
+      "hidden": true,
+      "required": false,
+      "default": ""
+    },
+    {
+      "key": "section_output",
+      "name": "分节验收结果",
+      "type": "text",
+      "source_type": "output",
+      "hidden": true,
+      "required": false,
+      "default": ""
+    },
+    {
+      "key": "section_required",
+      "name": "短篇分节验收开关",
+      "type": "text",
+      "source_type": "output",
+      "hidden": true,
+      "required": false,
+      "default": ""
+    },
+    {
+      "key": "paid_cut",
+      "name": "付费断点前的原文（可选）",
+      "type": "text",
+      "source_type": "input",
+      "hidden": false,
+      "required": false,
+      "default": ""
     }
   ],
   "gateways": [
@@ -611,6 +870,11 @@
       "id": "gw_opening_lead_generation",
       "gateway_type": "condition",
       "label": "生成或保留导语"
+    },
+    {
+      "id": "gw_short_sections",
+      "gateway_type": "condition",
+      "label": "短篇投稿分节验收"
     }
   ],
   "execution_schemes": [],

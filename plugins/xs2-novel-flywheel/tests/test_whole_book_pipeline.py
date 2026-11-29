@@ -8,6 +8,15 @@ import pytest
 from test_reference_distill import _load_module, PLUGIN_ROOT
 
 
+def test_native_summary_cannot_finish_with_only_two_documents():
+    from jsonschema import ValidationError, validate
+    graph = json.loads((PLUGIN_ROOT / 'resources/workflows/reference-distillation/definition.json').read_bytes())
+    node = next(n for n in graph['nodes'] if n['id'] == 'agent_summarize_dna')
+    with pytest.raises(ValidationError):
+        validate({'source_sha256': 'a' * 64, 'documents': {'语言DNA.md': '文' * 80,
+                  '文章结构模板.md': '文' * 80}}, node['node_params'].get('json_output_schema', {}))
+
+
 def split(ref, mode="auto", source="references/source.txt"):
     ref.split(argparse.Namespace(input=source, window=800, overlap=40, source_mode=mode,
                                 learning_direction="custom", learning_focus="只看结尾"))
@@ -130,14 +139,15 @@ def test_long_chapter_is_complete_only_after_its_last_window(tmp_path, monkeypat
     assert scope["analyzed_chapters"] == ["chapter-0001"] and scope["missing_chapters"] == ["chapter-0002"]
 
 
-def test_native_workflow_schedules_both_agent_passes():
+def test_native_workflow_schedules_window_opening_and_cross_chapter_passes():
     from src.workflow.definition import WorkflowDef
     data = json.loads((PLUGIN_ROOT / "resources/workflows/reference-distillation/definition.json").read_text(encoding="utf-8"))
     wf = WorkflowDef.from_dict(data)
     assert not wf.validate()
     loops = [step["loop_body_nodes"] for step in wf.get_execution_plan() if step["type"] == "loop_gateway"]
     assert set(loops[0]) == {"agent_distill_window", "agent_distill_batch", "script_validate_window"}
-    assert loops[1] == ["agent_cross_chapter", "script_cross_validate"]
+    assert loops[1:] == [["agent_golden_opening", "script_opening_validate"],
+                         ["agent_cross_chapter", "script_cross_validate"]]
     assert all(gateway["max_list_iterations"] >= 102 for gateway in data["gateways"]
                if gateway["gateway_type"] == "loop")
 

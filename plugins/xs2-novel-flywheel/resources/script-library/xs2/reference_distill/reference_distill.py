@@ -858,6 +858,7 @@ def _merge_similar(candidates):
     for candidate in candidates:
         # Different layers, dimensions or reading goals can never merge.
         shape = (candidate.get("dimension"), candidate.get("layer"), candidate.get("export_layout"),
+                 candidate["candidate_id"] if candidate.get("rhythm_pattern") else None,
                  digest(candidate["reading_objectives"]) if candidate.get("reading_objectives") else None)
         compatible = by_shape.setdefault(shape, [])
         match = next((cluster for cluster in compatible if _candidate_similarity(cluster[0], candidate) >= 0.72), None)
@@ -935,7 +936,8 @@ def validated_with_supplement(entry):
 
 
 def merge(args):
-    data, _ = manifest()
+    import golden_opening
+    data, raw = manifest()
     if data.get("source_mode") == "serial_full" and len(recovered_windows(data)) != len(data["windows"]):
         raise ValueError("尚有未通过校验或已过期的窗口，请恢复分析")
     merged = {}
@@ -964,7 +966,8 @@ def merge(args):
     if data.get("chapter_batch_limits"):
         observations = combine_observations(observations)
         patterns = combine_observations(patterns)
-    candidates = _merge_similar(list(merged.values()))
+    opening, rhythm_candidates = golden_opening.collect(data, raw, getattr(args, "require_opening", False))
+    candidates = _merge_similar([*merged.values(), *rhythm_candidates])
     completed = {w["window_id"] for w in data["windows"]}
     scope = write_progress(data, completed) if "chapters" in data else {}
     if scope:
@@ -976,6 +979,9 @@ def merge(args):
               "candidates": candidates, "style_observations": observations, "conflict_patterns": patterns}
     if unresolved:
         result['unresolved'] = unresolved
+    if opening is not None:
+        result["golden_opening"] = opening
+        save(golden_opening.REPORT, opening)
     result["candidates_sha256"] = digest(result["candidates"])
     from reference_choices import with_reference_choices
     result = with_reference_choices(result)
@@ -1016,7 +1022,7 @@ const a=document.createElement('a');a.href=url;a.download='selection.json';a.cli
 
 
 def adopt(args):
-    from reference_choices import DIMENSION_NAMES, active_blueprint, with_reference_choices, text
+    from reference_choices import DIMENSION_NAMES, active_blueprint, rhythm_pattern, with_reference_choices, text
     data = load(CANDIDATES)
     if data.get("candidates_sha256") != digest(data["candidates"]):
         raise ValueError("候选文件被修改，请重新蒸馏")
@@ -1080,6 +1086,9 @@ def adopt(args):
             if dimension not in DIMENSION_NAMES:
                 raise ValueError('蒸馏写法维度无效')
             mechanism.update(dimension=dimension, evidence=by_id[item]['evidence'])
+            pattern = rhythm_pattern(by_id[item])
+            if pattern:
+                mechanism['rhythm_pattern'] = pattern
             if dimension == 'voice' and by_id[item].get('dialogue_samples'):
                 mechanism['layer'] = 'dialogue'
             if dimension == 'layout' and by_id[item].get('export_layout'):
@@ -1250,15 +1259,21 @@ def render_adopted_contexts():
 
 
 def render(scope, chapter=None):
-    from reference_choices import DIMENSION_NAMES, active_blueprint, chapter_selection, fingerprint, mechanism_scopes, text
+    from reference_choices import (DIMENSION_NAMES, active_blueprint, chapter_selection, fingerprint,
+                                   mechanism_scopes, rhythm_note, rhythm_pattern, text)
     lines = ["# 用户已选写法（创作参考）", "",
              "本页的蒸馏写法、风格、对白和冲突方法均按场景自选，可改用或略过。以作者明确要求、人物此刻的处境和声音、以及本书事实为准。",
              "未采用参考写法不构成缺陷。作者明确指定的全书风格和本章要求优先；现场也可另作更适合人物的表达。", ""]
+    if scope == 'polish':
+        lines = ["# 本章润色参考", "",
+                 "按人物、关系和场面自选。作者要求与已有事实优先，未采用参考写法不构成缺陷。", ""]
     version = 0
     has_reference = False
     dialogue_receipt = {'applied':0, 'pending':0, 'skipped':0}
     candidate_ids = []
+    rhythm_references = []
     shown_guidance = {}
+    writer_notes = []
     active, blueprint = active_blueprint(Path.cwd())
     selected_ids, selection_source = None, None
     if active and chapter and scope in {'mvp', 'polish', 'post-hoc'}:
@@ -1275,12 +1290,29 @@ def render(scope, chapter=None):
             if dimension == 'voice' and item.get('layer') == 'dialogue' and scope in ('mvp', 'polish'):
                 continue  # Dialogue guidance is injected by the verified scene adaptation below.
             has_reference = True
+            label = DIMENSION_NAMES[dimension] if dimension else item['mechanism']
+            guidance = item['transfer_guidance']
+            pattern = rhythm_pattern(item)
+            if pattern:
+                guidance = rhythm_note(pattern, guidance)
+                rhythm_references.append({
+                    'candidate_id': item['candidate_id'],
+                    'target_emotion': pattern.get('target_emotion'), 'use_when': pattern.get('use_when'),
+                    'source_sha256': (item.get('source') or {}).get('text_sha256'),
+                    'evidence': [{k: proof[k] for k in ('chapter_id', 'window_id', 'source_start', 'source_end')
+                                  if k in proof} for proof in item.get('evidence', [])]})
+            note = f"{label}：{guidance}"
+            limits = text(item.get('constraints'))
+            if limits:
+                note += ' 使用边界：' + limits
+            if item.get('adaptation_guidance'):
+                note += ' 适配：' + text(item['adaptation_guidance'])
+            writer_notes.append(note)
             if item.get('candidate_id'):
                 candidate_ids.append(item['candidate_id'])
             if dimension:
                 shown_guidance[item['candidate_id']] = item['transfer_guidance']
-                lines.extend([f"## {DIMENSION_NAMES[dimension]}", item['transfer_guidance']])
-                limits = text(item.get('constraints'))
+                lines.extend([f"## {DIMENSION_NAMES[dimension]}", guidance])
                 lines.extend(['使用边界：' + limits, ''] if limits else [''])
                 continue
             lines.extend([f"## {item['mechanism']}", item["transfer_guidance"],
@@ -1298,9 +1330,16 @@ def render(scope, chapter=None):
             has_reference = True
             lines.extend(["# " + label, ""])
             for index, item in enumerate(values, 1):
+                note = f"{label}：{item['guidance']}"
+                if text(item.get('limits')):
+                    note += ' 使用边界：' + text(item['limits'])
+                writer_notes.append(note)
                 # Deliberately omit source titles/plots, excerpts and statistics.
                 lines.extend([f"## {index}. 已确认适配", item["guidance"], "使用边界：" + text(item.get("limits")), ""])
-        lines.extend(["参考风格与本书基线共同使用：作者明确要求和既有事实优先，人物声音结合当下处境理解。模型生成的风格偏好不自动成为禁令；不改写已保存的基线或作者禁令。",
+        if scope == 'polish':
+            lines.append("句长、标点无配额；冲突写法可参考它如何改变选择、代价或关系。")
+        else:
+            lines.extend(["参考风格与本书基线共同使用：作者明确要求和既有事实优先，人物声音结合当下处境理解。模型生成的风格偏好不自动成为禁令；不改写已保存的基线或作者禁令。",
                       "风格是表达倾向，不是句长或标点配额；根据场景允许变化，避免每段机械执行全部规则。",
                       "使用冲突参考时，可借鉴它怎样改变人物的选择、代价或关系，按本书情节取舍。", ""])
         excluded = {item['candidate_id'] for item in blueprint['mechanisms']
@@ -1316,6 +1355,8 @@ def render(scope, chapter=None):
                 dialogue_blueprint[key] = [value for value in dialogue_blueprint.get(key, []) if value in selected_ids]
         dialogue_lines, dialogue_receipt = render_adaptations(Path.cwd(), dialogue_blueprint, scope, chapter)
         lines.extend(dialogue_lines)
+        if dialogue_receipt['applied']:
+            writer_notes.append('\n'.join(dialogue_lines))
         has_reference = has_reference or bool(dialogue_receipt['applied'])
     if not has_reference:
         lines.append("本阶段没有已选参考写法，按作者原创设定正常创作。")
@@ -1330,6 +1371,7 @@ def render(scope, chapter=None):
                 goal.pop('intent')
         objectives = objectives if objectives['objectives'] else None
     if objectives:
+        writer_notes.append('阅读效果参考：' + json.dumps(reading().model_view(objectives), ensure_ascii=False))
         lines.extend(['','## 范文阅读效果参考',json.dumps(reading().model_view(objectives),ensure_ascii=False,indent=2),
             '按当前场景需要借鉴阅读效果，审核可给建议，采用与否由人物和场景决定。'])
     lines.extend(["仅使用抽象机制。不得推测或复用参考作品人物、事件、句子和包装。", ""])
@@ -1339,9 +1381,57 @@ def render(scope, chapter=None):
     save(f"learning/receipts/{scope}.json", {"blueprint_version": version, "context_path": target,
                                             "blueprint_sha256": active.get('blueprint_sha256'),
                                             "dialogue":dialogue_receipt, "chapter":chapter, "candidate_ids":candidate_ids,
+                                            "rhythm_references": rhythm_references,
                                             "reference_ids": selected_ids, "selection_source": selection_source,
                                             "task_id": os.environ.get('TASK_ID', ''),
                                             "context_sha256": digest("\n".join(lines) + "\n")})
+    return writer_notes
+
+
+def prepare_writer_brief(chapter, writer_notes, *, draft_mode='preserve'):
+    preferences = "planning/writer_preferences.json"
+    if not path(preferences).is_file():
+        return
+    if not re.fullmatch(r"[0-9]{4}", chapter or ""):
+        raise ValueError("章节号无效")
+    plan_file = f"planning/chapters/{chapter}.json"
+    if not path(plan_file).is_file():
+        return  # Chapters without an adopted plan use the ordinary context.
+    plan = load(plan_file)
+    if not plan.get("goal"):
+        return
+    prefs = load(preferences)
+    project = load(".novel-project.json")
+    values = project.get("values", {})
+    lines = [f"《{project.get('title', '')}》 第{int(chapter)}章 {plan.get('title', '')}",
+             "已采用的剧情、因果和结局", plan["goal"]]
+    for item in plan.get("setup") or []:
+        lines.append(item if isinstance(item, str) else json.dumps(item, ensure_ascii=False))
+    lines.extend(prefs.get("continuity", []))
+    lines.extend(prefs.get("chapters", {}).get(chapter, []))
+    previous = path(f"story/{int(chapter)-1:04d}/chapter.md")
+    if previous.is_file():
+        paragraphs = previous.read_text(encoding="utf-8-sig").strip().split("\n\n")
+        lines.extend(["与前章衔接（前章原文末段）", "\n\n".join(paragraphs[-3:])])
+    if values.get("style_intent"):
+        lines.extend(["作者的文风要求", values["style_intent"]])
+    manuscript = path(f"story/{chapter}/chapter.md")
+    if manuscript.is_file() and draft_mode == 'preserve':
+        lines.extend(["本章已有正文（重写时保留观点、人物关系和情节因果）",
+                      manuscript.read_text(encoding="utf-8-sig").strip()])
+    if writer_notes:
+        lines.append("本章选中的参考写法。按场面自行采用、调整或略过；作者确认的情节与人物边界优先。")
+        lines.extend(dict.fromkeys(writer_notes))
+    lines.append("写完自行核对人物所知、事件因果、视角及章末处境。改进措辞与衔接时保留原意。")
+    task = os.environ.get("TASK_ID") or "preview"
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", task):
+        raise ValueError("任务标识无效")
+    target = f"cache/writer-brief/{task}/{chapter}.md"
+    save(target, "\n\n".join(lines))
+    # The file variable is expanded by both the native agent and its budget check.
+    print(f"<WF_VAR>short_context_file:{target}</WF_VAR>")
+    print("<WF_VAR>single_writer_context:{{short_context_file}}</WF_VAR>")
+    print("<WF_VAR>single_writer_plan: </WF_VAR>")
 
 
 def main():
@@ -1371,7 +1461,14 @@ def main():
         if command == "validate-supplement":
             parser.add_argument("--input", required=True)
         parser.set_defaults(handler=batch_extras.run_command)
-    commands.add_parser("merge").set_defaults(handler=merge)
+    merge_parser = commands.add_parser("merge")
+    merge_parser.add_argument("--require-opening", action="store_true")
+    merge_parser.set_defaults(handler=merge)
+    import golden_opening
+    commands.add_parser("opening-prepare").set_defaults(handler=golden_opening.prepare)
+    opening_parser = commands.add_parser("opening-validate")
+    opening_parser.add_argument("--chapter-id", required=True)
+    opening_parser.set_defaults(handler=golden_opening.validate)
     def cross_action(args):
         import cross_chapter
         if args.command == "cross-prepare":
@@ -1396,6 +1493,7 @@ def main():
     prepare_parser = commands.add_parser("prepare-context")
     prepare_parser.add_argument("--scope", choices=sorted(SCOPES), required=True)
     prepare_parser.add_argument("--chapter", default=None)
+    prepare_parser.add_argument("--draft-mode", choices=("fresh", "preserve"), default="preserve")
     prepare_parser.set_defaults(handler=lambda args: render(args.scope, args.chapter))
     analyze_parser = commands.add_parser("analyze-dimensions")
     analyze_parser.set_defaults(handler=analyze_dimensions)
@@ -1409,7 +1507,9 @@ def main():
     originality_parser.set_defaults(handler=check_originality)
     args = root.parse_args()
     try:
-        args.handler(args)
+        result = args.handler(args)
+        if args.command == "prepare-context" and args.scope == "mvp":
+            prepare_writer_brief(args.chapter, result, draft_mode=args.draft_mode)
     except (ValueError, KeyError, TypeError, OSError) as exc:
         print(f"参考学习未完成：{exc}", file=sys.stderr)
         raise SystemExit(1)

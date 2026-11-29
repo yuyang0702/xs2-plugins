@@ -1,7 +1,7 @@
 {
   "workflow_id": "reference-distillation",
   "name": "参考资料蒸馏",
-  "version": 11,
+  "version": 12,
   "nodes": [
     {
       "id": "script_split_reference",
@@ -813,6 +813,95 @@
       "sub_workflow_params": {}
     },
     {
+      "id": "script_opening_prepare",
+      "label": "准备黄金三章原文",
+      "node_type": "script",
+      "agent_type": "default",
+      "system_prompt_template": "",
+      "first_message": "",
+      "position": {
+        "x": 800,
+        "y": 410
+      },
+      "var_bindings": {},
+      "node_params": {
+        "script_source": "library",
+        "script_type": "python",
+        "script_name": "reference_distill",
+        "timeout": 900,
+        "script_group": "xs2",
+        "script_argv": [
+          "opening-prepare"
+        ]
+      },
+      "auto_flow": false,
+      "enable_complete_node_task": true,
+      "output_variable": "",
+      "enable_reject_upstream": false,
+      "max_reject_count": 2,
+      "save_output_to_file": false,
+      "output_file_path": "",
+      "sub_workflow_params": {}
+    },
+    {
+      "id": "agent_golden_opening",
+      "label": "逐章拆解开篇期待与兑现",
+      "node_type": "agent",
+      "agent_type": "xs2-reference-distiller",
+      "system_prompt_template": "",
+      "first_message": "请依照阅读包中的四拍问题，逐项回答读者期待、铺垫、兑现和下一钩。核对原文并解释读者情绪发生的变化。使用包内约定的 JSON 格式。\n\n【本章原文与任务】\n{{opening_packet_file}}\n\n【校验反馈】\n{{opening_feedback_file}}",
+      "position": {
+        "x": 1240,
+        "y": 410
+      },
+      "var_bindings": {},
+      "node_params": {},
+      "auto_flow": true,
+      "enable_complete_node_task": false,
+      "output_variable": "",
+      "enable_reject_upstream": false,
+      "max_reject_count": 3,
+      "save_output_to_file": true,
+      "output_file_path": "learning/cache/opening/{{opening_chapter_id}}.reply.json",
+      "sub_workflow_params": {},
+      "auto_retry_count": 2,
+      "auto_retry_interval_seconds": 5,
+      "fail_auto_skip": false
+    },
+    {
+      "id": "script_opening_validate",
+      "label": "核对开篇四拍的原文证据",
+      "node_type": "script",
+      "agent_type": "default",
+      "system_prompt_template": "",
+      "first_message": "",
+      "position": {
+        "x": 1460,
+        "y": 410
+      },
+      "var_bindings": {},
+      "node_params": {
+        "script_source": "library",
+        "script_type": "python",
+        "script_name": "reference_distill",
+        "timeout": 180,
+        "script_group": "xs2",
+        "script_argv": [
+          "opening-validate",
+          "--chapter-id",
+          "{{opening_chapter_id}}"
+        ]
+      },
+      "auto_flow": false,
+      "enable_complete_node_task": true,
+      "output_variable": "",
+      "enable_reject_upstream": true,
+      "max_reject_count": 2,
+      "save_output_to_file": false,
+      "output_file_path": "",
+      "sub_workflow_params": {}
+    },
+    {
       "id": "script_merge_candidates",
       "label": "合并候选机制",
       "node_type": "script",
@@ -828,9 +917,12 @@
         "script_source": "library",
         "script_type": "python",
         "script_name": "reference_distill",
-        "script_args": "merge",
         "timeout": 900,
-        "script_group": "xs2"
+        "script_group": "xs2",
+        "script_argv": [
+          "merge",
+          "--require-opening"
+        ]
       },
       "auto_flow": false,
       "enable_complete_node_task": true,
@@ -966,13 +1058,73 @@
       "node_type": "agent",
       "agent_type": "xs2-reference-distiller",
       "system_prompt_template": "",
-      "first_message": "执行 writing-dna-skill 的最终汇总。必须实际读取以下上游指令、中文模板和证据校验后的分析包。\n\n【指令和小说适配】\n{{dna_instructions_file}}\n\n【上游中文模板】\n{{dna_templates_file}}\n\n【校验后的分析包】\n{{dna_bundle_file}}\n\n只返回纯JSON：{\"source_sha256\":\"分析包来源哈希\",\"documents\":{\"语言DNA.md\":\"Markdown全文\",\"文章结构模板.md\":\"Markdown全文\",\"写作视角与认知框架.md\":\"Markdown全文\",\"视觉风格指南.md\":\"Markdown全文\",\"Writing-DNA.md\":\"Markdown全文\",\"人物写法.md\":\"小说扩展的Markdown全文\"}}。每份40～16000字符，以中文写清可执行规则、已校验窗口依据、置信度和样本边界，不留待填写。统计数字严格取分析包，不把高频字串伪称词性词频。结构分析区分短篇全文与长篇开局/章节；单一作品不能代表作者全部作品；未见环节保留未知。纯文本未提供图片或网页样式，视觉文档明确无法判断，只记录可观察的段落组织。角色认知不等同作者信念。不得新增无证据的冲突链或具体剧情，不能自动采用或改本书风格。Writing-DNA.md 应整合语言、结构、视角、对话、主题呈现、篇幅迁移和局限，附采用前需要检查的冲突项。\n人物写法.md 是本项目小说扩展，上游五份文档保持原名。根据已校验的 character 观察、对话及认知观察分析人物欲望、内在矛盾、情绪行动、独立目标、声线与关系选择的写法；逐项写依据、迁移建议、风险和未知。不能仅列原作人物履历。没有相关证据时明确暂无法判断，勿虚构。\n汇总输出长度约束：六份文档每份约300～800中文字，合计不超过6000中文字。使用简洁Markdown标题和段落，不重复原文与完整候选表，JSON不要缩进，必须完整闭合。\n人物写法.md须结合分析包dialogue_samples的前后语境说明：谁对谁说、关系压力、前一句如何引出后一句、适用场合与不确定性。只提炼方法，不把原作完整台词写成通用正文模板。无样本时明确语境不足。\n按 dimension_examples 的已核验证据归纳结构、语感、选题、案例、节奏、排版和表达；缺少依据可说明范围。对白须区分原文能看到的动作和人物归属推测。若有 trigger 或 reaction，结合所附证据写清回应怎样改变了下一步选择。tentative 的人物归属仅作为待核对解释。\n\n【跨章复核汇总】\n{{cross_summary_file}}\n整部长篇按已核验的章节范围分析情节走向、转折、人物与关系变化、伏笔回收、前后节奏和叙事手法。区分导入范围、作者是否完结的资料依据及证据不足的环节。",
+      "first_message": "执行 writing-dna-skill 的最终汇总。必须实际读取以下上游指令、中文模板和证据校验后的分析包。\n\n【指令和小说适配】\n{{dna_instructions_file}}\n\n【上游中文模板】\n{{dna_templates_file}}\n\n【校验后的分析包】\n{{dna_bundle_file}}\n\n只返回纯JSON：{\"source_sha256\":\"分析包来源哈希\",\"documents\":{\"语言DNA.md\":\"Markdown全文\",\"文章结构模板.md\":\"Markdown全文\",\"写作视角与认知框架.md\":\"Markdown全文\",\"视觉风格指南.md\":\"Markdown全文\",\"Writing-DNA.md\":\"Markdown全文\",\"人物写法.md\":\"小说扩展的Markdown全文\"}}。每份40～16000字符，以中文写清可执行规则、已校验窗口依据、置信度和样本边界，不留待填写。统计数字严格取分析包，不把高频字串伪称词性词频。结构分析区分短篇全文与长篇开局/章节；单一作品不能代表作者全部作品；未见环节保留未知。纯文本未提供图片或网页样式，视觉文档明确无法判断，只记录可观察的段落组织。角色认知不等同作者信念。不得新增无证据的冲突链或具体剧情，不能自动采用或改本书风格。Writing-DNA.md 应整合语言、结构、视角、对话、主题呈现、篇幅迁移和局限，附采用前需要检查的冲突项。\n人物写法.md 是本项目小说扩展，上游五份文档保持原名。根据已校验的 character 观察、对话及认知观察分析人物欲望、内在矛盾、情绪行动、独立目标、声线与关系选择的写法；逐项写依据、迁移建议、风险和未知。不能仅列原作人物履历。没有相关证据时明确暂无法判断，勿虚构。\n汇总输出长度约束：六份文档每份约300～800中文字，合计不超过6000中文字。使用简洁Markdown标题和段落，不重复原文与完整候选表，JSON不要缩进，必须完整闭合。\n人物写法.md须结合分析包dialogue_samples的前后语境说明：谁对谁说、关系压力、前一句如何引出后一句、适用场合与不确定性。只提炼方法，不把原作完整台词写成通用正文模板。无样本时明确语境不足。\n按 dimension_examples 的已核验证据归纳结构、语感、选题、案例、节奏、排版和表达；缺少依据可说明范围。对白须区分原文能看到的动作和人物归属推测。若有 trigger 或 reaction，结合所附证据写清回应怎样改变了下一步选择。tentative 的人物归属仅作为待核对解释。\n\n【跨章复核汇总】\n{{cross_summary_file}}\n整部长篇按已核验的章节范围分析情节走向、转折、人物与关系变化、伏笔回收、前后节奏和叙事手法。区分导入范围、作者是否完结的资料依据及证据不足的环节。\n只读到前三章等小样本时，每份可缩至100～200字，写出证据和局限，六份文档均放进 documents 内。\n<OUTPUT_SCHEMA>\n{\n  \"type\": \"object\",\n  \"required\": [\n    \"source_sha256\",\n    \"documents\"\n  ],\n  \"properties\": {\n    \"source_sha256\": {\n      \"type\": \"string\",\n      \"pattern\": \"^[a-f0-9]{64}$\"\n    },\n    \"documents\": {\n      \"type\": \"object\",\n      \"required\": [\n        \"语言DNA.md\",\n        \"文章结构模板.md\",\n        \"写作视角与认知框架.md\",\n        \"视觉风格指南.md\",\n        \"Writing-DNA.md\",\n        \"人物写法.md\"\n      ],\n      \"additionalProperties\": false,\n      \"properties\": {\n        \"语言DNA.md\": {\n          \"type\": \"string\",\n          \"minLength\": 40,\n          \"maxLength\": 16000\n        },\n        \"文章结构模板.md\": {\n          \"type\": \"string\",\n          \"minLength\": 40,\n          \"maxLength\": 16000\n        },\n        \"写作视角与认知框架.md\": {\n          \"type\": \"string\",\n          \"minLength\": 40,\n          \"maxLength\": 16000\n        },\n        \"视觉风格指南.md\": {\n          \"type\": \"string\",\n          \"minLength\": 40,\n          \"maxLength\": 16000\n        },\n        \"Writing-DNA.md\": {\n          \"type\": \"string\",\n          \"minLength\": 40,\n          \"maxLength\": 16000\n        },\n        \"人物写法.md\": {\n          \"type\": \"string\",\n          \"minLength\": 40,\n          \"maxLength\": 16000\n        }\n      }\n    }\n  },\n  \"additionalProperties\": false\n}\n</OUTPUT_SCHEMA>\n按此结构交付完整 JSON。",
       "position": {
         "x": 2400,
         "y": 150
       },
       "var_bindings": {},
-      "node_params": {},
+      "node_params": {
+        "json_output_schema": {
+          "type": "object",
+          "required": [
+            "source_sha256",
+            "documents"
+          ],
+          "properties": {
+            "source_sha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "documents": {
+              "type": "object",
+              "required": [
+                "语言DNA.md",
+                "文章结构模板.md",
+                "写作视角与认知框架.md",
+                "视觉风格指南.md",
+                "Writing-DNA.md",
+                "人物写法.md"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "语言DNA.md": {
+                  "type": "string",
+                  "minLength": 40,
+                  "maxLength": 16000
+                },
+                "文章结构模板.md": {
+                  "type": "string",
+                  "minLength": 40,
+                  "maxLength": 16000
+                },
+                "写作视角与认知框架.md": {
+                  "type": "string",
+                  "minLength": 40,
+                  "maxLength": 16000
+                },
+                "视觉风格指南.md": {
+                  "type": "string",
+                  "minLength": 40,
+                  "maxLength": 16000
+                },
+                "Writing-DNA.md": {
+                  "type": "string",
+                  "minLength": 40,
+                  "maxLength": 16000
+                },
+                "人物写法.md": {
+                  "type": "string",
+                  "minLength": 40,
+                  "maxLength": 16000
+                }
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "output_selection": "completion_tool_message"
+      },
       "auto_flow": true,
       "enable_complete_node_task": false,
       "output_variable": "",
@@ -1160,9 +1312,9 @@
       "target": "gw_window_loop"
     },
     {
-      "id": "edge-loop-merge",
+      "id": "edge-loop-opening",
       "source": "gw_window_loop",
-      "target": "script_merge_candidates",
+      "target": "script_opening_prepare",
       "condition": {
         "label": "完成所有窗口",
         "is_default": true
@@ -1265,6 +1417,40 @@
       "id": "edge-batch-validate",
       "source": "agent_distill_batch",
       "target": "script_validate_window"
+    },
+    {
+      "id": "edge-opening-loop",
+      "source": "script_opening_prepare",
+      "target": "gw_opening_loop"
+    },
+    {
+      "id": "edge-opening-agent",
+      "source": "gw_opening_loop",
+      "target": "agent_golden_opening",
+      "condition": {
+        "expression": "for opening_chapter_id in opening_chapter_ids",
+        "label": "阅读开篇章",
+        "is_default": false
+      }
+    },
+    {
+      "id": "edge-opening-check",
+      "source": "agent_golden_opening",
+      "target": "script_opening_validate"
+    },
+    {
+      "id": "edge-opening-next",
+      "source": "script_opening_validate",
+      "target": "gw_opening_loop"
+    },
+    {
+      "id": "edge-opening-merge",
+      "source": "gw_opening_loop",
+      "target": "script_merge_candidates",
+      "condition": {
+        "label": "开篇阅读完成",
+        "is_default": true
+      }
     }
   ],
   "variables": [
@@ -1526,6 +1712,51 @@
       "hidden": true,
       "source_type": "input",
       "options": []
+    },
+    {
+      "key": "opening_chapter_ids",
+      "name": "待核对开篇章号",
+      "type": "list",
+      "default": "[]",
+      "required": false,
+      "description": "由分窗脚本输出",
+      "options": [],
+      "source_type": "input",
+      "source_node_id": "",
+      "hidden": true
+    },
+    {
+      "key": "opening_chapter_id",
+      "name": "当前开篇章号",
+      "type": "text",
+      "default": "",
+      "required": false,
+      "description": "由循环网关设置",
+      "options": [],
+      "source_type": "input",
+      "source_node_id": "",
+      "hidden": true
+    },
+    {
+      "key": "opening_packet_file",
+      "name": "开篇原章阅读包",
+      "type": "file",
+      "default": "learning/cache/opening/{{opening_chapter_id}}.packet.json",
+      "required": false,
+      "description": "",
+      "options": [],
+      "source_type": "input",
+      "source_node_id": "",
+      "hidden": true
+    },
+    {
+      "key": "opening_feedback_file",
+      "name": "开篇校验反馈",
+      "type": "file",
+      "source_type": "output",
+      "hidden": true,
+      "required": false,
+      "default": "learning/cache/opening/{{opening_chapter_id}}.feedback.md"
     }
   ],
   "gateways": [
@@ -1557,6 +1788,17 @@
       "position": {
         "x": 1420,
         "y": 150
+      },
+      "converge_gateway_id": null,
+      "max_list_iterations": 100000
+    },
+    {
+      "id": "gw_opening_loop",
+      "gateway_type": "loop",
+      "label": "逐章拆解黄金三章",
+      "position": {
+        "x": 1020,
+        "y": 410
       },
       "converge_gateway_id": null,
       "max_list_iterations": 100000

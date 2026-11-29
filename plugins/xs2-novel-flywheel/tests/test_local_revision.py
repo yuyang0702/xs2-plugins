@@ -33,6 +33,60 @@ def patch(m,out,root,replacement='第二段简明。'):
     put(root,out['revision_patch_path'],data);return data
 
 
+def test_returned_length_repair_keeps_partial_edits_for_next_writer(tmp_path):
+    m,out=setup(tmp_path)
+    raw=(tmp_path/'story/0001/chapter.md').read_bytes()
+    handoff=m.quality.handoff()
+    handoff.start(tmp_path,'polish','0001','prior')
+    def recover_length(root, chapter, previous, reviewed):
+        assert previous=='prior' and reviewed.read_bytes()==raw
+        return raw.decode(), {'actual':m.quality.count_prose(raw.decode())}
+    handoff.start(tmp_path,'polish','0001','resumed',length_continuation=recover_length)
+    out=m.prepare(tmp_path,'0001','resumed','30-90')
+    m.writer_input(tmp_path,out['revision_dir'],'cache/sc/critique.json')
+    payload=patch(m,out,tmp_path,'第二段稍长一点，补写了一个动作。')
+    binding,source=m.bound(tmp_path,out['revision_dir'])
+    assert binding['body_path']=='cache/chapter-handoff/0001/resumed/chapter.md'
+    with pytest.raises(ValueError,match='篇幅'):
+        m.compose(tmp_path,binding,source)
+    retained=m.length_work(tmp_path,binding,source)
+    assert retained['edits']==payload['edits']
+    feedback=m.retry_feedback(tmp_path,out['revision_dir'],m.Retry('agent_pl','字数不足'))
+    assert 'remaining_budget' in feedback and '不累计上一版' not in feedback
+    payload['edits']=[{'paragraph_id':'p0001','old':'第一段保留。','occurrence':1,
+                       'replacement':'第一段也接着增加了足以补上剩余篇幅的一段文字。'}]
+    put(tmp_path,out['revision_patch_path'],payload)
+    context=m.compose(tmp_path,binding,source)
+    assert context['length']['status']=='pass' and len(context['edits'])==2
+
+
+@pytest.mark.parametrize('newline',['\n','\r\n'])
+def test_development_continues_saved_text_and_rechecks_receipt(tmp_path,newline):
+    m=module()
+    dev=m.load('test_chapter_development',m.HERE/'local_revision/chapter_development.py')
+    folder='cache/chapter-handoff/0001/resume'
+    put(tmp_path,folder+'/input.json',{'length_from':'prior','length_source_count':5})
+    body=tmp_path/folder/'chapter.md'
+    separator=newline*2
+    body.write_bytes(('起步。'+separator+'结束。').encode())
+    put(tmp_path,'meta/narrative_contract.json',{'narrator_scope':'variable','protected_phrases':['起步。']})
+    packet=dev.prepare(tmp_path,'0001','resume','15-40',m.quality)
+    contract = m.read(tmp_path/packet['development_input'])['book_contract']
+    assert contract['narrator_scope'] == 'variable' and contract['protected_phrases'] == ['起步。']
+    original=body.read_bytes()
+    def result(text):
+        return json.dumps({'sha256':m.read(tmp_path/packet['development_input'])['sha256'],
+                           'additions':[{'after':'p0001','text':text}]})
+    first=result('一次回答。')
+    assert dev.compose(tmp_path,'0001','resume','15-40',first,m.quality)['status']=='short'
+    assert dev.compose(tmp_path,'0001','resume','15-40',first,m.quality)['status']=='short'
+    dev.prepare(tmp_path,'0001','resume','15-40',m.quality)
+    with pytest.raises(ValueError):
+        dev.compose(tmp_path,'0001','resume','15-40',result('一次回答。'),m.quality)
+    assert dev.compose(tmp_path,'0001','resume','15-40',result('问题牵出了一个决定。'),m.quality)['status']=='pass'
+    assert body.read_bytes().replace(('问题牵出了一个决定。'+separator+'一次回答。'+separator).encode(),b'')==original
+
+
 def approved(m,out,root):
     context=json.loads((root/out['revision_review_input']).read_text(encoding='utf-8'))
     report={'candidate_sha256':context['candidate_sha256'],'book_contract_sha256':context['book_contract_sha256'],

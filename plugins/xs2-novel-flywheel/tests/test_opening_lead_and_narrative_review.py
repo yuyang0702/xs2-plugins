@@ -182,7 +182,14 @@ def run_export_workflow(root, monkeypatch, mode, lead):
             calls.append(node_id)
             source = (root / 'story/0001/chapter.md').read_bytes().decode('utf8')
             message = kwargs['task_description']
-            if node_id == 'agent_opening_lead':
+            if node_id == 'agent_section_reader':
+                packet = json.loads(next((root / 'cache/section-review').glob('*/input.json')).read_bytes())
+                assert packet['input_id'] in message
+                response = {'input_id': packet['input_id'], 'verdict': 'pass',
+                            'opening': packet['separate_lead'] or '她把空信封藏进口袋。',
+                            'before': '她把空信封藏进口袋。', 'after': '后来她把桥烧了。',
+                            'ending': '后来她把桥烧了。', 'handoff': '信引出下一步。', 'resolution': '选择已发生。', 'revision': ''}
+            elif node_id == 'agent_opening_lead':
                 assert json.dumps(source[:32], ensure_ascii=False)[1:-1] in message
                 response = {'lead': lead}
             else:
@@ -240,7 +247,7 @@ def test_export_workflow_calls_writer_only_when_lead_is_enabled(tmp_path, monkey
     original = source.read_bytes()
     calls = run_export_workflow(tmp_path, monkeypatch, mode, LEAD)
     manuscript = (tmp_path / 'export/manuscript.md').read_text(encoding='utf8')
-    assert calls == (['agent_opening_lead', 'agent_opening_lead_review'] if mode == 'include' else [])
+    assert calls == (['agent_opening_lead', 'agent_opening_lead_review'] if mode == 'include' else []) + ['agent_section_reader']
     assert manuscript.startswith(LEAD + '\n\n1．' if mode == 'include' else '# 第0001章\n\n1．')
     assert source.read_bytes() == original
 
@@ -249,7 +256,7 @@ def test_preserved_opening_lead_is_reviewed_without_calling_the_writer(tmp_path,
     write(tmp_path, 'story/0001/chapter.md', BODY)
     write(tmp_path, '.novel-project.json', {'mode': 'short', 'values': {}})
     lead_file = write(tmp_path, 'planning/opening_lead.md', LEAD + '\n')
-    assert run_export_workflow(tmp_path, monkeypatch, 'include', LEAD) == ['agent_opening_lead_review']
+    assert run_export_workflow(tmp_path, monkeypatch, 'include', LEAD) == ['agent_opening_lead_review', 'agent_section_reader']
     assert (tmp_path / 'export/manuscript.md').read_text(encoding='utf8') == LEAD + '\n\n' + BODY
     assert lead_file.read_text(encoding='utf8') == LEAD + '\n'
     manifest = json.loads((tmp_path / 'export/manifest.json').read_text(encoding='utf8'))

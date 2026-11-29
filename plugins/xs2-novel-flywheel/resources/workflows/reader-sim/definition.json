@@ -1,7 +1,7 @@
 {
   "workflow_id": "reader-sim",
   "name": "模拟读者评估",
-  "version": 24,
+  "version": 25,
   "console": {
     "app": "novel-workbench",
     "role": "reader",
@@ -1643,6 +1643,357 @@
         ],
         "timeout": 30
       }
+    },
+    {
+      "id": "script_golden_prepare",
+      "label": "冻结前三章待审正文",
+      "node_type": "script",
+      "agent_type": "default",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "first_message": "",
+      "system_prompt_template": "",
+      "var_bindings": {},
+      "auto_flow": false,
+      "enable_complete_node_task": true,
+      "enable_reject_upstream": false,
+      "fail_auto_skip": false,
+      "node_params": {
+        "script_source": "library",
+        "script_group": "xs2",
+        "script_name": "reader_review",
+        "script_type": "python",
+        "script_argv": [
+          "golden-prepare",
+          "--chapter",
+          "{{chapter_number}}"
+        ],
+        "timeout": 30
+      }
+    },
+    {
+      "id": "script_golden_commit",
+      "label": "核实逐章证据及前后承接",
+      "node_type": "script",
+      "agent_type": "default",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "first_message": "",
+      "system_prompt_template": "",
+      "var_bindings": {},
+      "auto_flow": false,
+      "enable_complete_node_task": true,
+      "enable_reject_upstream": true,
+      "fail_auto_skip": false,
+      "node_params": {
+        "script_source": "library",
+        "script_group": "xs2",
+        "script_name": "reader_review",
+        "script_type": "python",
+        "script_argv": [
+          "golden-commit",
+          "--chapter",
+          "{{chapter_number}}"
+        ],
+        "timeout": 30
+      },
+      "max_reject_count": 2
+    },
+    {
+      "id": "script_golden_gate",
+      "label": "核对连读报告与当前正文",
+      "node_type": "script",
+      "agent_type": "default",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "first_message": "",
+      "system_prompt_template": "",
+      "var_bindings": {},
+      "auto_flow": false,
+      "enable_complete_node_task": true,
+      "enable_reject_upstream": false,
+      "fail_auto_skip": false,
+      "node_params": {
+        "script_source": "library",
+        "script_group": "xs2",
+        "script_name": "reader_review",
+        "script_type": "python",
+        "script_argv": [
+          "golden-gate",
+          "--chapter",
+          "{{chapter_number}}"
+        ],
+        "timeout": 30
+      }
+    },
+    {
+      "id": "script_budget_agent_golden_three_reader",
+      "label": "核对连读输入预算",
+      "node_type": "script",
+      "agent_type": "default",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "first_message": "",
+      "system_prompt_template": "",
+      "var_bindings": {},
+      "auto_flow": false,
+      "enable_complete_node_task": true,
+      "enable_reject_upstream": false,
+      "fail_auto_skip": false,
+      "node_params": {
+        "script_source": "library",
+        "script_group": "xs2",
+        "script_name": "production_guard",
+        "script_type": "python",
+        "script_argv": [
+          "budget",
+          "--stage",
+          "reader-sim",
+          "--chapter",
+          "{{chapter_number}}",
+          "--node",
+          "agent_golden_three_reader"
+        ],
+        "timeout": 30
+      }
+    },
+    {
+      "id": "agent_golden_three_reader",
+      "label": "黄金三章连读",
+      "node_type": "agent",
+      "agent_type": "xs2-golden-three-reader",
+      "system_prompt_template": "",
+      "first_message": "按顺序通读前三章，根据正文评估读者期待、铺垫、兑现与下一章吸引力。\n{{golden_input}}\n请按本书语言给出报告。\n<OUTPUT_SCHEMA>\n{\n  \"type\": \"object\",\n  \"properties\": {\n    \"chapters\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"object\",\n        \"properties\": {\n          \"chapter\": {\n            \"enum\": [\n              \"0001\",\n              \"0002\",\n              \"0003\"\n            ]\n          },\n          \"expectation\": {\n            \"type\": \"object\",\n            \"properties\": {\n              \"quote\": {\n                \"type\": \"string\",\n                \"minLength\": 1\n              },\n              \"reading\": {\n                \"type\": \"string\",\n                \"minLength\": 1\n              }\n            },\n            \"required\": [\n              \"quote\",\n              \"reading\"\n            ],\n            \"additionalProperties\": false\n          },\n          \"build\": {\n            \"type\": \"object\",\n            \"properties\": {\n              \"quote\": {\n                \"type\": \"string\",\n                \"minLength\": 1\n              },\n              \"reading\": {\n                \"type\": \"string\",\n                \"minLength\": 1\n              }\n            },\n            \"required\": [\n              \"quote\",\n              \"reading\"\n            ],\n            \"additionalProperties\": false\n          },\n          \"payoff\": {\n            \"type\": \"object\",\n            \"properties\": {\n              \"quote\": {\n                \"type\": \"string\",\n                \"minLength\": 1\n              },\n              \"reading\": {\n                \"type\": \"string\",\n                \"minLength\": 1\n              }\n            },\n            \"required\": [\n              \"quote\",\n              \"reading\"\n            ],\n            \"additionalProperties\": false\n          },\n          \"next_hook\": {\n            \"type\": \"object\",\n            \"properties\": {\n              \"quote\": {\n                \"type\": \"string\",\n                \"minLength\": 1\n              },\n              \"reading\": {\n                \"type\": \"string\",\n                \"minLength\": 1\n              }\n            },\n            \"required\": [\n              \"quote\",\n              \"reading\"\n            ],\n            \"additionalProperties\": false\n          },\n          \"status\": {\n            \"enum\": [\n              \"pass\",\n              \"revise\"\n            ]\n          },\n          \"revision\": {\n            \"type\": \"string\"\n          }\n        },\n        \"required\": [\n          \"chapter\",\n          \"expectation\",\n          \"build\",\n          \"payoff\",\n          \"next_hook\",\n          \"status\",\n          \"revision\"\n        ],\n        \"additionalProperties\": false\n      },\n      \"minItems\": 3,\n      \"maxItems\": 3\n    },\n    \"transitions\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"object\",\n        \"properties\": {\n          \"from\": {\n            \"enum\": [\n              \"0001\",\n              \"0002\"\n            ]\n          },\n          \"to\": {\n            \"enum\": [\n              \"0002\",\n              \"0003\"\n            ]\n          },\n          \"promise_quote\": {\n            \"type\": \"string\",\n            \"minLength\": 1\n          },\n          \"response_quote\": {\n            \"type\": \"string\",\n            \"minLength\": 1\n          },\n          \"status\": {\n            \"enum\": [\n              \"paid\",\n              \"deferred\",\n              \"broken\"\n            ]\n          },\n          \"reading\": {\n            \"type\": \"string\",\n            \"minLength\": 1\n          },\n          \"revision\": {\n            \"type\": \"string\"\n          }\n        },\n        \"required\": [\n          \"from\",\n          \"to\",\n          \"promise_quote\",\n          \"response_quote\",\n          \"status\",\n          \"reading\",\n          \"revision\"\n        ],\n        \"additionalProperties\": false\n      },\n      \"minItems\": 2,\n      \"maxItems\": 2\n    }\n  },\n  \"required\": [\n    \"chapters\",\n    \"transitions\"\n  ],\n  \"additionalProperties\": false\n}\n</OUTPUT_SCHEMA>",
+      "position": {
+        "x": 160,
+        "y": 100
+      },
+      "var_bindings": {},
+      "node_params": {
+        "output_selection": "completion_tool_message",
+        "json_repair_policy": "validate_only",
+        "json_output_schema": {
+          "type": "object",
+          "properties": {
+            "chapters": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "chapter": {
+                    "enum": [
+                      "0001",
+                      "0002",
+                      "0003"
+                    ]
+                  },
+                  "expectation": {
+                    "type": "object",
+                    "properties": {
+                      "quote": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "reading": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "quote",
+                      "reading"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "build": {
+                    "type": "object",
+                    "properties": {
+                      "quote": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "reading": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "quote",
+                      "reading"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "payoff": {
+                    "type": "object",
+                    "properties": {
+                      "quote": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "reading": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "quote",
+                      "reading"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "next_hook": {
+                    "type": "object",
+                    "properties": {
+                      "quote": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "reading": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "quote",
+                      "reading"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "status": {
+                    "enum": [
+                      "pass",
+                      "revise"
+                    ]
+                  },
+                  "revision": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "chapter",
+                  "expectation",
+                  "build",
+                  "payoff",
+                  "next_hook",
+                  "status",
+                  "revision"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "transitions": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "from": {
+                    "enum": [
+                      "0001",
+                      "0002"
+                    ]
+                  },
+                  "to": {
+                    "enum": [
+                      "0002",
+                      "0003"
+                    ]
+                  },
+                  "promise_quote": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "response_quote": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "status": {
+                    "enum": [
+                      "paid",
+                      "deferred",
+                      "broken"
+                    ]
+                  },
+                  "reading": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "revision": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "from",
+                  "to",
+                  "promise_quote",
+                  "response_quote",
+                  "status",
+                  "reading",
+                  "revision"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "required": [
+            "chapters",
+            "transitions"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "auto_flow": true,
+      "enable_complete_node_task": false,
+      "output_variable": "",
+      "enable_reject_upstream": false,
+      "max_reject_count": 2,
+      "save_output_to_file": true,
+      "output_file_path": "{{golden_raw_path}}",
+      "sub_workflow_params": {},
+      "auto_retry_count": 2,
+      "auto_retry_interval_seconds": 5,
+      "fail_auto_skip": false,
+      "require_non_empty_output": true
+    },
+    {
+      "id": "script_golden_bypass",
+      "label": "确认本次无需重复连读",
+      "node_type": "script",
+      "agent_type": "default",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "first_message": "",
+      "system_prompt_template": "",
+      "var_bindings": {},
+      "auto_flow": false,
+      "enable_complete_node_task": true,
+      "enable_reject_upstream": false,
+      "fail_auto_skip": false,
+      "node_params": {
+        "script_source": "library",
+        "script_group": "xs2",
+        "script_name": "reader_review",
+        "script_type": "python",
+        "script_argv": [
+          "golden-bypass",
+          "--chapter",
+          "{{chapter_number}}"
+        ],
+        "timeout": 30
+      }
     }
   ],
   "edges": [
@@ -1667,10 +2018,6 @@
     {
       "source": "script_reader_commit",
       "target": "script_length_gate"
-    },
-    {
-      "source": "script_length_gate",
-      "target": "script_production_finish"
     },
     {
       "source": "agent_blind_reader",
@@ -1757,6 +2104,57 @@
     {
       "source": "script_budget_agent_context_reader",
       "target": "agent_context_reader"
+    },
+    {
+      "id": "golden-script_length_gate-script_golden_prepare",
+      "source": "script_length_gate",
+      "target": "script_golden_prepare"
+    },
+    {
+      "id": "golden-script_golden_prepare-gw_golden_three",
+      "source": "script_golden_prepare",
+      "target": "gw_golden_three"
+    },
+    {
+      "id": "golden-gw_golden_three-script_budget_agent_golden_three_reader",
+      "source": "gw_golden_three",
+      "target": "script_budget_agent_golden_three_reader",
+      "condition": {
+        "expression": "{{golden_mode}} == read"
+      }
+    },
+    {
+      "id": "golden-script_budget_agent_golden_three_reader-agent_golden_three_reader",
+      "source": "script_budget_agent_golden_three_reader",
+      "target": "agent_golden_three_reader"
+    },
+    {
+      "id": "golden-agent_golden_three_reader-script_golden_commit",
+      "source": "agent_golden_three_reader",
+      "target": "script_golden_commit"
+    },
+    {
+      "id": "golden-script_golden_commit-script_golden_gate",
+      "source": "script_golden_commit",
+      "target": "script_golden_gate"
+    },
+    {
+      "id": "golden-gw_golden_three-script_golden_bypass",
+      "source": "gw_golden_three",
+      "target": "script_golden_bypass",
+      "condition": {
+        "is_default": true
+      }
+    },
+    {
+      "id": "golden-script_golden_gate-script_production_finish",
+      "source": "script_golden_gate",
+      "target": "script_production_finish"
+    },
+    {
+      "id": "golden-script_golden_bypass-script_golden_gate",
+      "source": "script_golden_bypass",
+      "target": "script_golden_gate"
     }
   ],
   "variables": [
@@ -2240,6 +2638,36 @@
       "default": "cache/story-support/context.md",
       "required": false,
       "hidden": true
+    },
+    {
+      "key": "golden_mode",
+      "name": "golden_mode",
+      "type": "text",
+      "source_type": "output",
+      "source_node_id": "script_golden_prepare",
+      "default": "",
+      "hidden": true,
+      "required": false
+    },
+    {
+      "key": "golden_input",
+      "name": "golden_input",
+      "type": "file",
+      "source_type": "output",
+      "source_node_id": "script_golden_prepare",
+      "default": "",
+      "hidden": true,
+      "required": false
+    },
+    {
+      "key": "golden_raw_path",
+      "name": "golden_raw_path",
+      "type": "text",
+      "source_type": "output",
+      "source_node_id": "script_golden_prepare",
+      "default": "",
+      "hidden": true,
+      "required": false
     }
   ],
   "gateways": [
@@ -2258,6 +2686,15 @@
       "id": "gw_reader_reconcile",
       "gateway_type": "condition",
       "label": "仅复核有明确反向证据的事实冲突"
+    },
+    {
+      "id": "gw_golden_three",
+      "gateway_type": "condition",
+      "label": "前三章是否需要连读",
+      "position": {
+        "x": 200,
+        "y": 200
+      }
     }
   ],
   "execution_schemes": []

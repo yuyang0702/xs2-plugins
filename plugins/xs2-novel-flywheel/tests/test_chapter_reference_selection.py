@@ -39,6 +39,35 @@ def render(root, chapter, stage):
     return (root / f'learning/context/{stage}.md').read_text(encoding='utf8')
 
 
+def test_compact_writer_brief_delivers_only_the_current_chapter_choices(tmp_path, monkeypatch):
+    book(tmp_path)
+    monkeypatch.setenv('TASK_ID', 'selected-guidance')
+    put(tmp_path, 'planning/writer_preferences.json', {})
+    for chapter, ids in [('0001', ['c']), ('0002', ['r']), ('0003', [])]:
+        put(tmp_path, f'planning/chapters/{chapter}.json', {'goal': '按章纲推进', 'reference_ids': ids})
+        render(tmp_path, chapter, 'mvp')
+        brief = (tmp_path / f'cache/writer-brief/selected-guidance/{chapter}.md').read_text(encoding='utf8')
+        assert (CONFRONT in brief) == ('c' in ids)
+        assert (RECONCILE in brief) == ('r' in ids)
+        assert ('自行采用、调整或略过' in brief) == bool(ids)
+
+
+def test_fresh_rewrite_sees_approved_plot_but_not_previous_prose(tmp_path, monkeypatch):
+    book(tmp_path)
+    monkeypatch.setenv('TASK_ID', 'rewrite')
+    put(tmp_path, 'planning/writer_preferences.json', {})
+    put(tmp_path, 'planning/chapters/0001.json', {'goal': '保留交接推车', 'reference_ids': ['c']})
+    path = tmp_path/'story/0001/chapter.md'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('旧版逐句描写', encoding='utf8')
+    for mode in ('fresh', 'preserve'):
+        subprocess.run([sys.executable, str(REFERENCES), 'prepare-context', '--scope', 'mvp',
+                        '--chapter', '0001', '--draft-mode', mode], cwd=tmp_path, check=True)
+        brief = (tmp_path/'cache/writer-brief/rewrite/0001.md').read_text(encoding='utf8')
+        assert '保留交接推车' in brief and CONFRONT in brief
+        assert ('旧版逐句描写' in brief) == (mode == 'preserve')
+
+
 def test_planned_confrontation_reconciliation_and_zero_reach_writing_and_review(tmp_path):
     refs, _ = book(tmp_path)
     options = refs.planner_options(tmp_path, '')

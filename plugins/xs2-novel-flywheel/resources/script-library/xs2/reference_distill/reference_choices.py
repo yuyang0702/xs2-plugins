@@ -17,6 +17,23 @@ DIMENSION_SCOPES = {
 }
 DIMENSION_NAMES = {'structure': '结构', 'voice': '语感', 'topic': '选题', 'case': '案例写法',
                    'pacing': '节奏', 'layout': '排版', 'expression': '表达习惯'}
+RHYTHM_FIELDS = {'target_emotion': '目标情绪', 'use_when': '适用场面', 'reader_expectation': '读者期待',
+                 'build': '蓄势', 'payoff': '兑现', 'next_hook': '余波或后续期待', 'avoid_when': '不宜采用的场面'}
+
+
+def rhythm_pattern(item):
+    pattern = item.get('rhythm_pattern')
+    if item.get('dimension') != 'pacing' or not isinstance(pattern, dict):
+        return {}
+    return {key: pattern[key].strip() for key in RHYTHM_FIELDS
+            if isinstance(pattern.get(key), str) and pattern[key].strip()}
+
+
+def rhythm_note(pattern, guidance):
+    summary = '；'.join(pattern.get(k, '') for k in ('reader_expectation', 'build', 'payoff', 'next_hook'))
+    lines = [guidance] if guidance and guidance != summary else []
+    lines.extend(f'{RHYTHM_FIELDS[key]}：{value}' for key, value in pattern.items())
+    return '\n'.join(lines)
 
 
 def mechanism_scopes(item):
@@ -102,8 +119,12 @@ def catalog(blueprint, mode=None):
                 continue
             guidance = text(row.get(field))
             if guidance:
-                options.append({'id': row.get(identifier) or fingerprint(row), 'kind': group, 'guidance': guidance,
-                                'limits': text(row.get('constraints') or row.get('limits'))})
+                option = {'id': row.get(identifier) or fingerprint(row), 'kind': group, 'guidance': guidance,
+                          'limits': text(row.get('constraints') or row.get('limits'))}
+                pattern = rhythm_pattern(row)
+                if pattern:
+                    option['rhythm_pattern'] = pattern
+                options.append(option)
     return options
 
 
@@ -143,8 +164,17 @@ def terms(value):
 
 def ranked(options, signals):
     query = terms(signals)
-    return sorted(((len(query & terms(row['guidance'])), row) for row in options),
-                  key=lambda pair: -pair[0])
+    scored = []
+    for row in options:
+        pattern = row.get('rhythm_pattern')
+        if pattern:
+            fit = terms(pattern.get('use_when', '')) | terms(pattern.get('target_emotion', ''))
+            avoid = terms(pattern.get('avoid_when', '')) - fit
+            score = max(0, len(query & fit) - len(query & avoid))
+        else:
+            score = len(query & terms(row['guidance']))
+        scored.append((score, row))
+    return sorted(scored, key=lambda pair: -pair[0])
 
 
 def project_scope(root):
@@ -199,17 +229,17 @@ def chapter_selection(root, chapter, blueprint):
     if 'reference_ids' in plan:
         return [key for key in plan['reference_ids'] if key in allowed], 'chapter_plan'
     section = chapter_section(read_book(root, 'outline/near_term_outline.md'), chapter)
-    if not plan:
-        outline = json.loads(read_book(root, 'cache/no/near_term.json') or '{}')
-        selection = outline.get('reference_selections', {}).get(chapter)
-        # An explicit omission lasts until this chapter is replanned, including
-        # when the author subsequently edits a location or line in its outline.
-        if selection and selection.get('reference_ids') == []:
-            return [], 'outline'
-        if selection and selection.get('chapter_text') and selection['chapter_text'] in section:
-            return [key for key in selection['reference_ids'] if key in allowed], 'outline'
+    outline = json.loads(read_book(root, 'cache/no/near_term.json') or '{}')
+    selection = outline.get('reference_selections', {}).get(chapter)
+    # An adopted plot may supply new chapter details without changing the
+    # author's explicit decision to omit references for this chapter.
+    if selection and selection.get('reference_ids') == []:
+        return [], 'outline'
+    if not plan and selection and selection.get('chapter_text') and selection['chapter_text'] in section:
+        return [key for key in selection['reference_ids'] if key in allowed], 'outline'
     signals = [section, *(str(plan.get(key) or '') for key in
-                          ('title', 'intent', 'goal', 'choice', 'conflict', 'turn', 'emotion', 'outcome'))]
+                          ('title', 'intent', 'goal', 'choice', 'conflict', 'turn', 'turning_point', 'emotion',
+                           'target_emotion', 'scene_function', 'rhythm', 'payoff', 'outcome'))]
     if mode == 'short_full':
         signals.extend(str(values.get(key) or '') for key in ('premise', 'human_intent', 'source_idea', 'chapter_ending_mode'))
         signals.append(read_book(root, 'meta/story_plan.md'))
@@ -224,4 +254,12 @@ def selected_guidance(root, chapter):
     if not blueprint:
         return []
     picked, _ = chapter_selection(root, chapter, blueprint)
-    return [row['guidance'] for row in catalog(blueprint) if row['id'] in picked and row['kind'] in ('styles', 'conflicts')]
+    notes = []
+    for row in catalog(blueprint):
+        if row['id'] not in picked:
+            continue
+        if row.get('rhythm_pattern'):
+            notes.append(rhythm_note(row['rhythm_pattern'], row['guidance']))
+        elif row['kind'] in ('styles', 'conflicts'):
+            notes.append(row['guidance'])
+    return notes

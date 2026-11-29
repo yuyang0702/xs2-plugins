@@ -353,6 +353,7 @@ def test_workflow_graphs_connect_real_context_and_archive_commit():
             first = 'gw-outline-mode'
             assert any(e['source']==first and e['target']=='script_story_context' and e.get('condition',{}).get('is_default') for e in data['edges'])
         assert any(e['source']=='__start__' and e['target']==first for e in data['edges'])
+        edges = {(e['source'], e['target']) for e in data['edges']}
         if stage == 'story-plan':
             nodes = {node['id']: node for node in data['nodes']}
             planner = nodes['agent_mpvb7xer_1']
@@ -361,22 +362,41 @@ def test_workflow_graphs_connect_real_context_and_archive_commit():
             assert planner['save_output_to_file'] and plan_file['type'] == 'file'
             assert planner['output_file_path'] == plan_file['default']
             route = ['script_story_context', 'script_sync_down', planner['id'], 'script_persist_story_plan', 'agent_style']
-            edges = {(e['source'], e['target']) for e in data['edges']}
             assert set(zip(route, route[1:])) <= edges
         for node in data['nodes']:
             if node['node_type'] != 'agent':
                 continue
-            if node['id'] == 'agent_blind_reader':
+            if node['id'] == 'agent_golden_three_reader':
+                assert '{{golden_input}}' in node['first_message']
+                assert '{{story_audit_context}}' not in node['first_message']
+                packet = next(v for v in data['variables'] if v['key'] == 'golden_input')
+                assert (packet['type'], packet['source_node_id']) == ('file', 'script_golden_prepare')
+                assert {('script_golden_prepare', 'gw_golden_three'),
+                        ('gw_golden_three', node['id']), (node['id'], 'script_golden_commit')} <= edges
+            elif node['id'] == 'agent_blind_reader':
                 assert '{{reader_blind_model}}' in node['first_message']
                 assert '{{story_support_context}}' not in node['first_message']
                 assert any(e['source']=='script_reader_blind_commit' and e['target']=='gw_reader_join' for e in data['edges'])
-                assert any(e['source']=='script_reader_review_prepare' and e['target']=='script_story_context' for e in data['edges'])
+                if stage == 'polish':
+                    assert {('script_sync_polish', 'script_reader_review_prepare'),
+                            ('script_reader_review_prepare', 'script_reader_freeze')} <= edges
+                else:
+                    assert ('script_reader_review_prepare', 'script_story_context') in edges
             elif node['id'] in ('agent_composition_plan','agent_composition_review'):
                 key='composition_request_model' if node['id']=='agent_composition_plan' else 'composition_review_model'
                 assert '{{'+key+'}}' in node['first_message']
                 assert 'book_contract' in node['first_message']
                 assert '{{book_contract_file}}' not in node['first_message']
-                assert any(e['source']=='script_story_context' and e['target']=='script_composition_prepare' for e in data['edges'])
+                if stage == 'polish':
+                    assert {('script_story_context', 'script_development_prepare'),
+                            ('script_development_compose', 'script_composition_prepare'),
+                            ('script_development_bypass', 'script_composition_prepare')} <= edges
+                else:
+                    assert ('script_story_context', 'script_composition_prepare') in edges
+            elif node['id'] == 'agent_development_writer':
+                assert '{{development_input}}' in node['first_message']
+                assert {('script_development_prepare', 'gw_development'),
+                        ('gw_development', node['id']), (node['id'], 'script_development_compose')} <= edges
             elif stage=='polish' and node['id'] in ('agent_sc','agent_pl','agent_local_review'):
                 key={'agent_sc':'revision_source_model','agent_pl':'revision_editor_model','agent_local_review':'revision_review_model'}[node['id']]
                 assert '{{'+key+'}}' in node['first_message']
@@ -391,8 +411,9 @@ def test_workflow_graphs_connect_real_context_and_archive_commit():
             elif node['id'] == 'agent_blind_scene':
                 assert set(re.findall(r'\{\{(\w+)\}\}',node['first_message']))=={'revision_blind_packet'}
             elif node['id'].startswith('agent_continuity_'):
-                assert node['node_params']['first_message_source_variable'] in {
-                    'continuity_review_input', 'continuity_writer_input', 'continuity_verify_input'}
+                key = node['id'].removeprefix('agent_') + '_input'
+                assert '{{' + key + '}}' in node['first_message']
+                assert not node['node_params'].get('first_message_source_variable')
             elif node['id'] == 'agent_fragment_review':
                 # This one consumes the same shared source inside a hash-bound
                 # snapshot; do not inject a second, unbound live copy.

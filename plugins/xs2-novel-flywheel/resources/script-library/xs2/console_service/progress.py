@@ -170,6 +170,11 @@ def project_progress(root, state, tasks, usages=None, *, selected='', include_de
             task, reference = {}, {'mismatched_chapter': True}
         status = task.get('status', '')
         rel = production.ARTIFACTS[stage].format(chapter=chapter)
+        if stage == 'mvp' and task.get('task_id'):
+            handoff = production.length_quality().handoff()
+            marker, folder = handoff.locations(chapter, task['task_id'])
+            if handoff.read(handoff.file(root, marker)).get('writer') == task['task_id']:
+                rel = folder + '/writer.md'
         exists = _file(root, rel)
         complete = bool(exists and (status == 'completed' or not reference and stage in state.get('completed', [])))
         ended = _timestamp(task.get('completed_at'))
@@ -178,7 +183,13 @@ def project_progress(root, state, tasks, usages=None, *, selected='', include_de
             complete = False
         if started and (not newest_upstream or started > newest_upstream):
             newest_upstream = started
-        if status in ACTIVE:
+        retry = state.get('providerRetry') or {}
+        if (state.get('autoArmed') and status == 'failed' and retry.get('task_id')
+                and retry['task_id'] == task.get('task_id') and retry.get('waiting')):
+            current = label + '等待模型分组恢复'
+            status = 'retry_waiting'
+            complete = False
+        elif status in ACTIVE:
             current = label + '处理中'
             complete = False
         elif status in TERMINAL - {'completed'}:

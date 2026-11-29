@@ -77,6 +77,15 @@ def model_view(data,role):
             view['zhuque_review'].update(rewrite_units=detection['rewrite_units'], guidance=zhuque.REWRITE_GUIDANCE)
     if role == 'writer':
         view.pop('tone_review', None)
+        if data.get('editor_candidate_findings'):
+            view.pop('scene_workshop', None)
+            view['delivery']='当前正文已落实指定返修。审稿提出明确的局部问题时才修；保留现有用词、事实和动作顺序，允许 edits 为空。'
+        if data.get('editor_return_targets'):
+            view.pop('scene_workshop',None)
+            view['editor_return_targets']=data['editor_return_targets']
+            view['delivery']='仅改 editor_return_targets 中已定位的段落。只提交解决对应审核意见的最小原文补丁。'
+        if data.get('length_continuation') and 'scene_workshop' in view:
+            view['scene_workshop']['deliverable']='依照 chapter-length 和实测预算完成整章返修。场景意见供取舍，补丁可落在任何有情节依据的段落。'
     if role in ('critic', 'writer') and 'local_tone' in data:
         view['local_tone'] = data['local_tone']
     if data.get('review_protocol')==SCOPED_REVIEW:
@@ -174,8 +183,8 @@ def retained_feedback_sources(root,path):
             for source in paths]
 
 
-def source_files(root,chapter,context_path='cache/story-support/context.md',reference_path='learning/context/polish.md',feedback_path=None,reader_paths=()):
-    paths={safe(root,f'story/{chapter}/chapter.md')}
+def source_files(root,chapter,context_path='cache/story-support/context.md',reference_path='learning/context/polish.md',feedback_path=None,reader_paths=(),*,body_path=None):
+    paths={safe(root,body_path or quality.work_body(root, chapter))}
     for folder in ('meta','outline'):
         paths.update(p for p in safe(root,folder).rglob('*') if p.is_file() and p.suffix in ('.md','.json'))
     for directory in safe(root,'story').glob('[0-9][0-9][0-9][0-9]'):
@@ -299,7 +308,7 @@ def prepare(root,chapter,task_id,target='',context_path='cache/story-support/con
     root=Path(root).resolve();chapter=quality.chapter_number(chapter)
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,127}',task_id or ''):raise ValueError('局部修订缺少有效任务编号')
     frozen=book.freeze(root,task_id,chapter=chapter);folder=f'cache/local-revision/{task_id}';out=locations(folder)
-    body_path=f'story/{chapter}/chapter.md';raw=safe(root,body_path).read_bytes();body=raw.decode('utf-8')
+    body_path=quality.handoff().work_body(root, chapter, task_id);raw=safe(root,body_path).read_bytes();body=raw.decode('utf-8')
     if not body.strip():raise ValueError('局部修订需要非空原文')
     planner=load('local_composition',HERE/'composition_plan/composition_plan.py')
     fixed=None if advisory else planner.fixed_edit(root,chapter,task_id)
@@ -312,6 +321,31 @@ def prepare(root,chapter,task_id,target='',context_path='cache/story-support/con
     elif whole_text_detection:
         round_options = zhuque.options(root)
     target_policy=quality.resolve_length(root,target,chapter=chapter,task_id=task_id,advisory=advisory)
+    handoff = quality.handoff()
+    _, handoff_folder = handoff.locations(chapter,task_id)
+    handover = handoff.read(safe(root,handoff_folder+'/input.json'))
+    returned = None
+    length_repair = bool(handover.get('length_from'))
+    if safe(root,handoff_folder+'/development.json').is_file():
+        target_policy=quality.resolve_length(root,target,chapter=chapter,task_id=task_id)
+    if length_repair:
+        development=handoff.read(safe(root,handoff_folder+'/development.json'))
+        expected=development.get('after',handover['length_source_sha256'])
+        count=development.get('measurement',{}).get('actual',handover['length_source_count'])
+        if sha(raw)!=expected or quality.count_prose(body)!=count:
+            raise ValueError('续写底稿与上轮实测候选不符')
+        target_policy=quality.resolve_length(root,target,chapter=chapter,task_id=task_id)
+    if handover.get('revision_from'):
+        _, previous_folder = handoff.locations(chapter,handover['revision_from'])
+        report_path = safe(root,previous_folder+'/review.json')
+        developed=handoff.read(safe(root,handoff_folder+'/development.json'))
+        if (handoff.digest(report_path)!=handover['revision_report_sha256']
+                or sha(raw)!=developed.get('after',handover['revision_body_sha256'])):
+            raise ValueError('上一轮送返正文或审核意见已变化')
+        returned = read(report_path)
+        if any(item.get('code')=='length_out_of_range' for item in returned.get('issues',[])):
+            target_policy=quality.resolve_length(root,target,chapter=chapter,task_id=task_id)
+            length_repair=True
     bounds=target_policy['bounds']
     policy_bound=(prior_binding is None and target_policy['ownership']!='legacy'
                   or prior_binding is not None and 'target_policy' in prior_binding)
@@ -321,6 +355,7 @@ def prepare(root,chapter,task_id,target='',context_path='cache/story-support/con
     except ValueError:
         if not scoped_review:raise
         report=None
+    if returned:report=returned
     if report and (not isinstance(report,dict) or report.get('body_sha256')!=sha(raw)):report=None
     shared=safe(root,context_path);feedback=state(root)['author_feedback_file'] if feedback_path is None else feedback_path
     if feedback and not safe(root,feedback).is_file():raise ValueError('本次作者意见文件缺失，不能忽略后继续修订')
@@ -329,6 +364,11 @@ def prepare(root,chapter,task_id,target='',context_path='cache/story-support/con
     for title,path in (('本书已确认人物对白适配','meta/character_voice_adaptations.md'),('本次已采用抽象参考',reference_path)):
         if path and safe(root,path).is_file():confirmed+='\n\n## '+title+'\n'+book.policy().effective_text(root,path)
     authored,automatic,_=feedback_layers(root,feedback)
+    if handover.get('editor_findings'):
+        automatic+='\n上轮编辑针对这份候选的意见：\n'+'\n'.join(handover['editor_findings'])
+    if returned:
+        automatic += '\n上轮独立审核返修意见：\n'+'\n'.join(
+            str(item['goal']) for item in returned.get('issues',[]) if item.get('goal') and item.get('code')!='length_out_of_range')
     composition=None if fixed else (planner.reference if advisory else planner.current)(root,chapter)
     prior=(composition or {}).get('prior_revision')
     if prior and (prior.get('source_sha256')!=sha(raw) or prior.get('book_contract_sha256')!=frozen['sha256']):prior=None
@@ -338,6 +378,16 @@ def prepare(root,chapter,task_id,target='',context_path='cache/story-support/con
             'author_feedback':authored,'automatic_revision_advice':automatic,'composition_plan':composition,'prior_revision':prior,
             'confirmed_context':confirmed,
             'reader_report':report,'length':quality.measurement(raw,chapter,target_policy if policy_bound else bounds)}
+    if length_repair and quality.is_blocking(source['length']):
+        source['length_continuation']=True
+    if handover.get('editor_findings') and not quality.is_blocking(source['length']):
+        findings='\n'.join(handover['editor_findings'])
+        targets=set(re.findall(r'(?<![\w-])(p\d{4})(?!\d)',findings,flags=re.ASCII))
+        targets.intersection_update(row['id'] for row in source['paragraphs'])
+        if targets:source['editor_return_targets']=sorted(targets)
+    if handover.get('editor_candidate_findings'):
+        source['editor_candidate_findings']=handover['editor_candidate_findings']
+        source['automatic_revision_advice']+='\n工作稿已应用写手按以下审核意见提交的修改。保留修改达成的阅读作用。\n'+'\n'.join(source['editor_candidate_findings'])
     if scoped_review:
         source['review_protocol']=SCOPED_REVIEW
         source['whole_chapter_review']=(bool(previous_source['whole_chapter_review']) if previous_source is not None
@@ -351,6 +401,8 @@ def prepare(root,chapter,task_id,target='',context_path='cache/story-support/con
         if version>1:source['dialogue_check_version']=version
     if not previous.exists() or read(safe(root,out['revision_source_input'])).get('critic_view_version')==packet.COMPACT_CRITIC_VERSION:
         source['critic_view_version']=packet.COMPACT_CRITIC_VERSION
+    if previous_source is None or previous_source.get('shared_context_lines'):
+        source['shared_context_lines'] = True
     if not fixed and (previous_source is None or previous_source.get('added_text_review')):
         source['added_text_review']=True
         if previous_source is None or previous_source.get('mixed_added_text_review'):
@@ -409,7 +461,7 @@ def prepare(root,chapter,task_id,target='',context_path='cache/story-support/con
         source['blind_tie_policy'] = previous_source['blind_tie_policy']
     binding={'schema':1,'task_id':task_id,'chapter_number':chapter,'body_path':body_path,'body_sha256':sha(raw),
              'book_contract_sha256':frozen['sha256'],'state':state(root),'context_path':context_path,'reference_path':reference_path,'feedback_path':feedback,
-             'files':source_files(root,chapter,context_path,reference_path,feedback,(source.get('confirmed_reader') or {}).get('source_paths',())),
+             'files':source_files(root,chapter,context_path,reference_path,feedback,(source.get('confirmed_reader') or {}).get('source_paths',()),body_path=body_path),
              'source_digest':digest(source),'bounds':bounds,'outputs':out}
     if policy_bound:binding['target_policy']=target_policy
     if round_options is not None:
@@ -444,8 +496,11 @@ def bound(root,folder,accepted_sha=None):
         verify_model(read(safe(root,b['outputs']['revision_source_model'])),source,'critic')
     if state(root)!=b['state'] or book.digest(book.resolve(root))!=b['book_contract_sha256']:
         raise ValueError('本书规则、作者意见选择或目标已变化，未发布')
+    body_path=quality.handoff().work_body(root, b['chapter_number'], b['task_id'])
+    if body_path!=b['body_path']:
+        raise ValueError('本次返修的原稿交接路径已变化，未发布')
     current=source_files(root,b['chapter_number'],b['context_path'],b['reference_path'],b['feedback_path'],
-                         (source.get('confirmed_reader') or {}).get('source_paths',()))
+                         (source.get('confirmed_reader') or {}).get('source_paths',()),body_path=body_path)
     if accepted_sha and current.get(b['body_path'])==accepted_sha:current[b['body_path']]=b['body_sha256']
     if current!=b['files']:raise ValueError('正文、作者意见或已确认资料已有变化，未发布')
     if source.get('fixed_edit'):
@@ -879,6 +934,23 @@ def writer_input(root,folder,critique_path):
             reason = 'scene_review_format: ' + str(exc)
             guard.retry(root,'local-revision/'+b['task_id'],'agent_sc',reason)
             raise Retry('agent_sc',reason) from exc
+    if source.get('length_continuation'):
+        budget=source['length']
+        targets.append({'id':'chapter-length','source':'length_check','level':'mandatory','excerpts':[],
+                        'goal':f"当前 {budget['actual']} 实字，将整稿修到 {budget['lower']}—{budget['upper']} 实字。"
+                               '沿用小章纲和结尾。展开已有选择的依据、受阻后的行动和后果，重复景物及已知信息应压缩。'})
+    if source.get('editor_return_targets'):
+        paragraphs=set(source['editor_return_targets'])
+        targets=[goal for goal in targets if goal.get('level') in ('mandatory','hard')
+                 or set(goal.get('paragraph_ids',())) & paragraphs]
+        for row in source['paragraphs']:
+            if row['id'] in paragraphs:
+                targets.append({'id':'editor-return-'+row['id'],'source':'editor_review',
+                                'goal':'按上轮审核意见改此段，同时保留动作、因果和字数范围。',
+                                'level':'mandatory','required_source':'上轮审核意见',
+                                'excerpts':[row['text']],'paragraph_ids':[row['id']]})
+    if source.get('editor_candidate_findings'):
+        targets=[goal for goal in targets if goal.get('level') in ('hard','mandatory')]
     data={**source,'critique':critique,'goals':targets,
           'length_edit_budget':patches.length_edit_budget(quality.count_prose(source['source_body']),quality.required_bounds(b.get('target_policy',b['bounds'])))}
     if source.get('tone_review',{}).get('compare_scene_trials'):
@@ -1147,6 +1219,79 @@ def blind_packet(source, edits, windows, seed):
                         policy=source.get('blind_tie_policy'))
 
 
+def length_work(root,b,source):
+    path=safe(root,b['outputs']['revision_dir']+'/length-work.json')
+    if not path.is_file():return None
+    current=read(path)
+    body=patches.apply_patches(source['source_body'],{'source_sha256':b['body_sha256'],'edits':current['edits']},
+                               protected_phrases=source['book_contract']['protected_phrases'])
+    history=read(safe(root,b['outputs']['revision_dir']+'/length-candidates.json'))
+    if (current['binding']!=digest(b) or sha(body.encode())!=current['measurement']['body_sha256']
+            or not any(r['measurement']==current['measurement'] and r['patch_digest']==current['patch_digest'] for r in history)):
+        raise ValueError('待续写候选与该轮实测凭据不符')
+    return current
+
+
+def save_review_return(root,b,context,report,reasons):
+    """Keep the exact, unapproved submission together with its editor's findings."""
+    h=quality.handoff()
+    _,folder=h.locations(b['chapter_number'],b['task_id'])
+    if not h.file(root,folder+'/input.json').is_file():return
+    if (sha(context['candidate'].encode())!=context['candidate_sha256']
+            or context['review_input_sha256']!=digest({k:v for k,v in context.items() if k!='review_input_sha256'})):
+        raise ValueError('待返修正文与独立审读输入不符')
+    h.save(h.file(root,folder+'/editor-return.json'),{
+        'task':b['task_id'],'chapter':b['chapter_number'],'body':context['candidate'],
+        'sha256':context['candidate_sha256'],'review_sha256':digest(report),
+        'source_sha256':context['source_sha256'],'findings':reasons,'measurement':context['length']})
+
+
+def restore_length_candidate(root,chapter,native,reviewed):
+    task=native['task_id'];folder='cache/local-revision/'+task
+    b=read(safe(root,folder+'/source-binding.json'))
+    source=read(safe(root,b['outputs']['revision_source_input']))
+    payload=read(safe(root,b['outputs']['revision_patch_path']))
+    if (b['chapter_number']!=chapter or b['task_id']!=task or digest(source)!=b['source_digest']
+            or sha(reviewed.read_bytes())!=b['body_sha256'] or sha(source['source_body'].encode())!=b['body_sha256']
+            or native['node_states']['agent_pl']['status']!='completed'
+            or json.loads(native['parameter_values']['revision_patch_result'])!=payload):
+        raise ValueError('无法核对上一轮润色任务的真实交稿')
+    retained=length_work(root,b,source)
+    edits=retained['edits'] if retained and retained['patch_digest']==digest(payload) else payload['edits']
+    body=patches.apply_patches(source['source_body'],{**payload,'edits':edits},
+                               protected_phrases=source['book_contract']['protected_phrases'])
+    measured=quality.measurement(body.encode(),chapter,b.get('target_policy',b['bounds']))
+    row=read(safe(root,folder+'/length-candidates.json'))[-1]
+    if row['patch_digest']!=digest(payload) or row['measurement']!=measured or not quality.is_blocking(measured):
+        raise ValueError('上一轮候选与程序实测稿版本不同')
+    initial=quality.measurement(reviewed.read_bytes(),chapter,b.get('target_policy',b['bounds']))
+    if not quality.is_blocking(initial):
+        return None
+    if measured['status']=='short' and initial['status']=='short' and initial['actual']>measured['actual']:
+        return source['source_body'],initial
+    return body, measured
+
+
+def restore_editor_candidate(root,chapter,native,working):
+    task=native['task_id'];folder='cache/local-revision/'+task
+    b=read(safe(root,folder+'/source-binding.json'))
+    source=read(safe(root,b['outputs']['revision_source_input']))
+    allowed=set(source.get('editor_return_targets',[]))
+    if not allowed or native['node_states'].get('agent_pl',{}).get('status')!='completed':
+        return None
+    payload=read(safe(root,b['outputs']['revision_patch_path']))
+    if (b['task_id']!=task or b['chapter_number']!=chapter or digest(source)!=b['source_digest']
+            or sha(working.read_bytes())!=b['body_sha256'] or sha(source['source_body'].encode())!=b['body_sha256']
+            or json.loads(native['parameter_values']['revision_patch_result'])!=payload):
+        raise ValueError('无法核对上轮写手的已定位返修')
+    changed={edit['paragraph_id'] for edit in payload['edits'] if edit['old']!=edit['replacement']}
+    if changed!=allowed:
+        return None
+    body=patches.apply_patches(source['source_body'],payload,protected_phrases=source['book_contract']['protected_phrases'])
+    measured=quality.measurement(body.encode(),chapter,b.get('target_policy',b['bounds']))
+    return None if quality.is_blocking(measured) else (body,measured)
+
+
 def compose(root,b,source,*,before_blind=False):
     data=editor_bound(root,b);payload=read(safe(root,b['outputs']['revision_patch_path']))
     if payload.get('status')=='needs_replan':
@@ -1160,7 +1305,12 @@ def compose(root,b,source,*,before_blind=False):
         if 'rewrites' in payload:
             raise ValueError('当前任务没有朱雀必改清单，请提交正常的 edits。')
         proposed = payload['edits']
+    allowed=source.get('editor_return_targets')
+    if allowed and any(edit['paragraph_id'] not in allowed for edit in proposed):
+        raise ValueError('本轮只处理已定位的返修段落：'+'、'.join(allowed))
     working=pending.current(root,b,digest)
+    if not working and source.get('length_continuation'):
+        working=length_work(root,b,source)
     merged=pending.merge(source['source_body'],(working or {}).get('edits',[]),proposed,patches)
     # A prior equivalent judgment grants only removal, never publication. The
     # native append-only event binds the exact proposals and original review.
@@ -1211,7 +1361,13 @@ def compose(root,b,source,*,before_blind=False):
         key=sha((digest(payload)+':'+str(safe(root,b['outputs']['revision_patch_path']).stat().st_mtime_ns)).encode())
         if key not in [r['key'] for r in history]:history.append({'key':key,'patch_digest':digest(payload),'measurement':measured})
         save(path,history)
-        if 'target_policy' not in b:
+        if source.get('length_continuation') and not rechecking_subset:
+            last=(working or {}).get('measurement',source['length'])
+            gap=lambda row: row.get('add_at_least',0)+row.get('cut_at_least',0)
+            if gap(measured)<gap(last):
+                save(safe(root,b['outputs']['revision_dir']+'/length-work.json'),
+                     {'edits':merged,'binding':digest(b),'measurement':measured,'patch_digest':digest(payload)})
+        if 'target_policy' not in b or source.get('length_continuation'):
             raise ValueError('候选篇幅未达作者目标：'+json.dumps(measured,ensure_ascii=False))
     context={'task_id':b['task_id'],'source_body':source['source_body'],'source_sha256':b['body_sha256'],'candidate':candidate,
              'candidate_sha256':sha(candidate.encode()),'book_contract':source['book_contract'],
@@ -1220,6 +1376,8 @@ def compose(root,b,source,*,before_blind=False):
              'patch_digest':digest(payload),'evidence_catalog':evidence.catalog(candidate),'length':measured}
     if 'review_feedback_version' in source:
         context['review_feedback_version'] = source['review_feedback_version']
+    if source.get('shared_context_lines'):
+        context['shared_context_lines'] = True
     rephrased = sorted(set(local_rephrases(source, merged)) | required_edits)
     if rephrased:
         context['local_rephrased_indices'] = rephrased
@@ -1839,6 +1997,7 @@ def commit(root,folder,expected_review,*,stage_only=False,round_proof=None,conti
         refresh_retry_budget(root,'agent_local_review')
         raise Retry('agent_local_review','已撤回无依赖的等价改动，重新组装并检查篇幅；须独立复查新候选，原结论未改写')
     if reasons:
+        save_review_return(root,b,context,report,reasons)
         new_findings = growth_findings(context,expanded)
         scene_findings = line_findings(context,evidence.resolve_report(expanded,context['candidate']))
         previous_goals = [row for row in context['goals'] if row.get('source') in ('added_text_review','local_scene_review')]
@@ -2122,6 +2281,13 @@ def retry_feedback(root,folder,error):
                      '这里列出的旧候选仅供定位，old 仍逐字取冻结原文。\n'
                      +json.dumps({'goals':tracked,'affected_edits':edits},ensure_ascii=False,indent=2)+'\n')
     working=pending.current(root,binding,digest)
+    if not working and source.get('length_continuation'):
+        partial=length_work(root,binding,source)
+        if partial:
+            return text+'\n以上一轮待审核稿为工作底稿。系统会合并下列保留改动，只交剩余缺口的补丁。old 仍从原文逐字引用，更新已有补丁时使用完整 old。\n'+json.dumps({
+                'retained_edits':partial['edits'],'current_count':partial['measurement']['actual'],
+                'remaining_budget':patches.length_edit_budget(partial['measurement']['actual'],quality.required_bounds(target_policy))
+            },ensure_ascii=False)
     if working:
         body=patches.apply_patches(source['source_body'],{'source_sha256':binding['body_sha256'],'edits':working['edits']})
         if sha(body.encode())!=working['candidate_sha256']:raise ValueError('待验收工作稿与保留补丁不一致')
@@ -2158,7 +2324,7 @@ def retry_feedback(root,folder,error):
 
 
 def main():
-    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('action',choices=['prepare','writer-input','candidate','accept-blind','specific-review','stage-whole-text','skip-whole-text','commit'])
+    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('action',choices=['development-prepare','development-compose','development-bypass','prepare','writer-input','candidate','accept-blind','specific-review','stage-whole-text','skip-whole-text','commit'])
     parser.add_argument('--chapter',default='0001');parser.add_argument('--target',default='');parser.add_argument('--dir',default='')
     parser.add_argument('--context',default='cache/story-support/context.md')
     parser.add_argument('--learning-context',default='learning/context/polish.md')
@@ -2175,7 +2341,26 @@ def main():
     parser.add_argument('--critique',default='cache/sc/critique.json');parser.add_argument('--review-stdin',action='store_true')
     args=parser.parse_args();root=Path.cwd()
     try:
-        if args.action=='prepare':out=prepare(root,args.chapter,os.environ.get('TASK_ID',''),args.target,args.context,args.learning_context,args.feedback,
+        if args.action=='development-bypass':
+            out={}
+        elif args.action.startswith('development-'):
+            dev=load('chapter_development',HERE/'local_revision/chapter_development.py')
+            task=os.environ['TASK_ID']
+            if args.action=='development-prepare':out=dev.prepare(root,args.chapter,task,args.target,quality)
+            else:
+                try:
+                    with guard.publication(root):
+                        result=dev.compose(root,args.chapter,task,args.target,sys.stdin.read(),quality)
+                        if result['status']=='short':
+                            dev.prepare(root,args.chapter,task,args.target,quality)
+                            raise ValueError('已保存本轮新增正文，请读取最新工作稿继续。剩余 '+str(result['add_at_least'])+' 字。')
+                except (KeyError,ValueError) as error:
+                    if 'LEASE:' in str(error):raise
+                    guard.retry(root,'chapter-development/'+task,'agent_development_writer',str(error))
+                    print('<WF_REJECT_UPSTREAM target="agent_development_writer">'+escape(str(error))+'</WF_REJECT_UPSTREAM>')
+                    return
+                out={}
+        elif args.action=='prepare':out=prepare(root,args.chapter,os.environ.get('TASK_ID',''),args.target,args.context,args.learning_context,args.feedback,
                                              dialogue_check=args.dialogue_check,dialogue_check_version=args.dialogue_check_version,
                                              scoped_review=args.scoped_review,whole_chapter_review=args.review_scope=='whole_chapter',
                                              advisory=args.advisory_length,blind_scenes=args.blind_scenes,whole_text_detection=args.whole_text_detection)

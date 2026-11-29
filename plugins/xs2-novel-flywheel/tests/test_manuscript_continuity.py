@@ -7,6 +7,17 @@ import pytest
 from test_book_contract import PLUGIN
 
 
+def test_pair_coverage_accepts_reversed_ids_but_requires_each_pair_once(gate, monkeypatch):
+    monkeypatch.setattr(gate, "repeat_pairs", lambda body: ["p0001/p0002", "p0002/p0003"])
+    def check(keys):
+        gate.check_pairs({"pair_checks": dict.fromkeys(keys, "distinct"), "issues": []}, "")
+
+    check(["p0002/p0001", "p0002/p0003"])
+    for keys in (["p0001/p0002"], ["p0001/p0002", "p0002/p0001"], ["p0001/p0002", "p0002/p0004"]):
+        with pytest.raises(ValueError, match="pair_checks"):
+            check(keys)
+
+
 @pytest.mark.parametrize("name, upstream, downstream", [
     ("mvp", "script_guard_finish", "script_si_post"),
     ("polish", "script_continuity_stage", "gw_zhuque_whole_text"),
@@ -46,6 +57,7 @@ def test_read_repair_read_requires_bound_exact_evidence_and_preserves_other_para
     before = f"{setup}\r\n\r\n有人把钥匙留在窗边。\r\n\r\n{contradiction}\r\n"
     path = tmp_path / "cache/si/chapter.json"
     gate.save(path, {"body": before})
+    gate.save(tmp_path / 'meta/narrative_contract.json', {'protected_phrases': ['窗边']})
     folder = gate.task_folder(tmp_path, "task-test")
     first = gate.prepare(tmp_path, folder, "draft", "0001", "")
     assert setup in (tmp_path / first["continuity_review_input"]).read_text(encoding="utf8")
@@ -64,6 +76,9 @@ def test_read_repair_read_requires_bound_exact_evidence_and_preserves_other_para
                        {"sha256": digest, "edits": [{"id": "p0002", "text": correction}]})
     verify = gate.candidate(tmp_path, folder, binding, before,
                             {"sha256": digest, "edits": [{"id": "p0003", "text": correction}]})
+    for packet in (first['continuity_review_input'], result['continuity_writer_input'], verify['continuity_verify_input']):
+        payload = json.loads((tmp_path / packet).read_text(encoding='utf8').rsplit('\n\n', 1)[1])
+        assert payload['背景资料']['本书约定']['protected_phrases'] == ['窗边']
     updated = before.replace(contradiction, correction)
     text = (tmp_path / verify["continuity_verify_input"]).read_text(encoding="utf8")
     assert all(item in text for item in (setup, correction, "有人把钥匙留在窗边。"))
@@ -131,7 +146,8 @@ def test_event_retelling_keeps_revised_sentence_and_drops_only_old_evidence(gate
     gate.select(tmp_path, folder, binding, before, report)
     def proposal(text):
         return {"sha256": gate.sha(before), "edits": [{"id": "p0002", "text": text}]}
-    with pytest.raises(ValueError, match="只删除"):
+    assert json.loads((folder / "writer.txt").read_text(encoding="utf8").split("\n\n", 1)[1])["仅删引文后的目标段原文"] == {"p0002": ""}
+    with pytest.raises(gate.ReviewCorrection, match="只删除"):
         gate.candidate(tmp_path, folder, binding, before, proposal("次日我收到了那张相片。"))
     gate.candidate(tmp_path, folder, binding, before, proposal(""))
     after = retained + "\r\n\r\n我关了灯。\r\n"

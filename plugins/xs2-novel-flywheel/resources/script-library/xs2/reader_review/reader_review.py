@@ -140,7 +140,7 @@ def _addition_refs(root, chapter, raw, contract_sha):
             binding = _load(_path(root, folder + '/source-binding.json'))
             old = _path(root, folder + '/source.md').read_bytes()
             if (receipt.get('task_id') == binding.get('task_id') == receipt_path.parent.name
-                    and binding.get('body_path') == f'story/{chapter}/chapter.md'
+                    and binding.get('body_path') == quality().work_body(root, chapter)
                     and receipt.get('before_sha256') == binding.get('body_sha256') == _digest(old)):
                 previous.add(old.decode('utf-8-sig').replace('\r\n', '\n').replace('\r', '\n'))
         except (OSError, ValueError, AttributeError):
@@ -164,7 +164,7 @@ def prepare(root, chapter, task_id,parallel=False,*,protocol=1):
     if protocol not in (1, 2) or (protocol == 2 and not parallel):
         raise ValueError('审稿协议与任务执行方式不匹配')
     frozen_contract=book_contract.freeze(root,task_id,chapter=chapter)['contract']
-    raw = _path(root, f'story/{chapter}/chapter.md').read_bytes()
+    raw = _path(root, quality().work_body(root, chapter)).read_bytes()
     body = raw.decode('utf-8-sig').replace('\r\n', '\n').replace('\r', '\n')
     if not body.strip():
         raise ValueError('独立审稿需要完整正文')
@@ -197,6 +197,8 @@ def prepare(root, chapter, task_id,parallel=False,*,protocol=1):
     binding_path = _path(root, outputs['reader_review_binding'])
     if protocol == 2:
         outputs.update(reader_fact_sources=folder+'/fact-sources.json', reader_fact_conflicts=folder+'/fact-conflicts.json')
+        if not binding_path.exists() or _load(binding_path).get('compact_fact_sources'):
+            binding['compact_fact_sources'] = True
         input_path = _path(root, outputs['reader_blind_input'])
         # Re-entered prepare must use the original neutral scope even if a later
         # receipt now exists for the same unchanged prose.
@@ -222,7 +224,12 @@ def prepare(root, chapter, task_id,parallel=False,*,protocol=1):
     _save(binding_path, binding)
     for key in ('reader_context_feedback','reader_blind_feedback','reader_preflight_feedback'):
         feedback=_path(root,outputs[key])
-        if not feedback.exists():quality().atomic_text(feedback,'')
+        if not feedback.exists():
+            note = ''
+            if protocol == 2 and key == 'reader_blind_feedback':
+                note = ('整篇照常审读。coverage.additions 只登记本轮已检查的新增段号，'
+                        '可用段号为 ' + json.dumps(additions, ensure_ascii=False) + '。')
+            quality().atomic_text(feedback, note)
     return {**outputs, 'reader_review_binding_sha': _digest(binding_path.read_bytes())}
 
 
@@ -233,7 +240,7 @@ def _bound(root, binding_path, expected_sha,*,allow_unfrozen=False):
     binding = _load(path)
     verify_parallel(root,binding,allow_unfrozen=allow_unfrozen)
     chapter = quality().chapter_number(binding['chapter_number'])
-    raw = _path(root, f'story/{chapter}/chapter.md').read_bytes()
+    raw = _path(root, quality().work_body(root, chapter)).read_bytes()
     context=revision_context(root,chapter)
     if binding['outputs'].get('reader_blind_model'):
         packet.verify(_load(_path(root,binding['outputs']['reader_blind_model'])),
@@ -265,6 +272,11 @@ def parallel_profile():
 def parallel_sources(root,binding,context_path,runtime_path=''):
     if not _path(root,context_path).is_file():raise ValueError('并行资料审查缺少实际冻结上下文文件')
     m=parallel_support();sources=m.source_files(root,binding['chapter_number'],context_path,'')
+    if _path(root, 'planning/writer_preferences.json').is_file():
+        for name in ('planning/writer_preferences.json', f"planning/chapters/{binding['chapter_number']}.json"):
+            file = _path(root, name)
+            if file.is_file():
+                sources[name] = _digest(file.read_bytes())
     if runtime_path:
         directory=_path(root,runtime_path)
         if not directory.is_dir():raise ValueError('本书动态文风资料目录缺失')
@@ -286,7 +298,13 @@ def freeze_parallel(root,binding_path,expected_sha,context_path='cache/story-sup
         s.archive_store().publish_views(root,lambda write:write(root,relative,value),lambda:{p:h or '' for p,h in sources.items()})
     verify_parallel(root,binding)
     if binding.get('reader_protocol') == 2:
-        _save(_path(root, binding['outputs']['reader_fact_sources']), _fact_sources(root, binding, sources))
+        facts = _fact_sources(root, binding, sources)
+        target = _path(root, binding['outputs']['reader_fact_sources'])
+        if binding.get('compact_fact_sources'):
+            _save(target.with_name('fact-evidence.json'), facts)
+            _save(target, _fact_model(root, binding, facts))
+        else:
+            _save(target, facts)
     return {}
 
 
@@ -359,6 +377,8 @@ def _normalize_contextual_report(report):
 def _fact_sources(root, binding, sources):
     chapters, _ = parallel_support().pending.support().confirmed(root, before=int(binding['chapter_number']))
     files = ['meta/world_foundation.md', 'meta/character_profiles.md']
+    if sources.get('planning/writer_preferences.json'):
+        files.extend(['planning/writer_preferences.json', f"planning/chapters/{binding['chapter_number']}.json"])
     files.extend(f"story/{chapter['chapter']}/confirmed_state.json" for chapter in chapters)
     view = book_contract.chapter_view(root, binding['chapter_number'], book_contract.resolve(root))
     result = {'book_contract': json.dumps(view, ensure_ascii=False, indent=2)}
@@ -367,15 +387,41 @@ def _fact_sources(root, binding, sources):
             raw = _path(root, name).read_bytes()
             if _digest(raw) != sources[name]:
                 raise ValueError('资料审稿来源已有变化')
-            result[name] = raw.decode('utf-8-sig').replace('\r\n', '\n').replace('\r', '\n')
+            if name == 'planning/writer_preferences.json':
+                prefs = json.loads(raw.decode('utf-8-sig'))
+                result[name] = '\n'.join([*prefs.get('continuity', []),
+                                          *prefs.get('chapters', {}).get(binding['chapter_number'], [])])
+            else:
+                result[name] = raw.decode('utf-8-sig').replace('\r\n', '\n').replace('\r', '\n')
     return result
+
+
+def _fact_model(root, binding, facts):
+    # Only redirect evidence if the exact same contract is already printed in the
+    # factual reader's message. Keep the full source map for citation validation.
+    prompt = _path(root, f"cache/book-contract/{binding['task_id']}/prompt.md")
+    if not prompt.is_file() or facts['book_contract'] not in prompt.read_text(encoding='utf-8-sig'):
+        return facts
+    view = dict(facts)
+    view['book_contract'] = '全文已在本消息的本书契约中提供。引用该来源时沿用 book_contract。'
+    contract = json.loads(facts['book_contract'])
+    for group in ('world_sources', 'style_sources'):
+        for index, row in enumerate(contract.get(group, [])):
+            name = row.get('path')
+            if name in facts and facts[name] == row['text'].replace('\r\n', '\n').replace('\r', '\n'):
+                view[name] = f'原文见本消息本书契约 {group}[{index}].text；引用时使用本项路径。'
+    return view
 
 
 def _fact_packet(root, binding):
     source = _load(_path(root, binding['outputs']['reader_parallel_sources']))
     expected = _fact_sources(root, binding, source['sources'])
-    if _load(_path(root, binding['outputs']['reader_fact_sources'])) != expected:
+    target = _path(root, binding['outputs']['reader_fact_sources'])
+    canonical = target.with_name('fact-evidence.json') if binding.get('compact_fact_sources') else target
+    if _load(canonical) != expected:
         raise ValueError('资料审稿可核对事实的冻结文本已有变化')
+    if binding.get('compact_fact_sources') and _load(target) != _fact_model(root, binding, expected):
+        raise ValueError('资料审稿模型输入与冻结事实来源不一致')
     return expected
 
 
@@ -508,7 +554,8 @@ def _validate_blind_v2(report, body, reading_contract=None, addition_refs=None):
         if indices != sorted(set(indices)):
             raise ValueError(f'coverage.{name} 段号须按正文顺序且不重复')
         if name == 'additions' and addition_refs is not None and not set(refs) <= set(addition_refs):
-            raise ValueError('coverage.additions 只能标记实际提供的新增正文')
+            raise ValueError('coverage.additions 只能标记实际提供的新增正文；可用段号为 '
+                             + json.dumps(addition_refs, ensure_ascii=False))
     material = set()
     for issue in report['issues']:
         proof = issue.get('contradiction')
@@ -935,13 +982,18 @@ def commit(root, binding_path, expected_sha, blind_sha,context_sha=''):
     report['review_binding'] = {key: copy.deepcopy(binding[key]) for key in
                                ('task_id', 'scope_source', 'body_sha256', 'input_sha256')}
     report = quality().gate_report(root, binding['chapter_number'], '', report)
-    _save(_path(root, f"story/{binding['chapter_number']}/reader_report.json"), report)
+    chapter = binding['chapter_number']
+    active = quality().work_body(root, chapter)
+    report_path = (str(Path(active).with_name('review.json')) if active.startswith('cache/chapter-handoff/')
+                   else f'story/{chapter}/reader_report.json')
+    _save(_path(root, report_path), report)
     return report
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['prepare', 'freeze-parallel', 'commit-context', 'join', 'bypass', 'commit-blind', 'commit'])
+    parser.add_argument('action', choices=['prepare', 'freeze-parallel', 'commit-context', 'join', 'bypass', 'commit-blind', 'commit',
+                                          'golden-prepare', 'golden-commit', 'golden-bypass', 'golden-gate'])
     parser.add_argument('--chapter', default='0001')
     parser.add_argument('--binding', default='')
     parser.add_argument('--binding-sha', default='')
@@ -953,7 +1005,18 @@ def main():
     parser.add_argument('--runtime',default='')
     args = parser.parse_args()
     root = Path.cwd()
-    if args.action == 'prepare':
+    if args.action.startswith('golden-'):
+        spec = importlib.util.spec_from_file_location('golden_three', Path(__file__).with_name('golden_three.py'))
+        golden = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(golden)
+        try:
+            outputs = golden.run(root, args.action.removeprefix('golden-'), args.chapter, os.environ.get('TASK_ID', ''))
+        except golden.InvalidReading as exc:
+            if args.action != 'golden-commit' or not os.environ.get('WORKFLOW_ID'):
+                raise
+            _guarded_rejection('<WF_REJECT_UPSTREAM target="agent_golden_three_reader">' + escape(str(exc)) + '</WF_REJECT_UPSTREAM>')
+            return
+    elif args.action == 'prepare':
         outputs = prepare(root, args.chapter, os.environ.get('TASK_ID', ''),args.parallel,protocol=args.protocol)
     elif args.action=='freeze-parallel':outputs=freeze_parallel(root,args.binding,args.binding_sha,args.context,args.runtime)
     elif args.action=='join':outputs=join(root,args.binding,args.binding_sha,args.blind_sha,args.context_sha)

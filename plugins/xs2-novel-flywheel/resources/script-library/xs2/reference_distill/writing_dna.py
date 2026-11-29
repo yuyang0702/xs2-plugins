@@ -163,6 +163,8 @@ def bundle(data, candidates, observations, patterns, load, save):
                                   "by_dimension": {key: len(records) for key, records in by_dimension.items()}},
               "summary_scope": "总览选取有原文证据的代表写法；完整条目和原文位置见候选档案。",
               "candidate_names": [item["mechanism"] for item in candidates[:80]]}
+    if "golden_opening" in data:
+        result["golden_opening"] = data["golden_opening"]
     save("learning/dna/bundle.json", result)
     model_view = {k: v for k, v in result.items() if k not in {"source_coverage", "source_units", "covered_window_ids"}}
     scope = result["source_coverage"]
@@ -204,10 +206,15 @@ def finalize(args, load, save, digest):
         if cross.get("source_sha256") != analysis["source_sha256"] or cross.get("run_id") != packet.get("run_id"):
             raise ValueError("跨章分析与当前语料或分析轮次不一致")
         profile["cross_chapter_analysis"] = cross
+    if "golden_opening" in packet:
+        profile["golden_opening"] = packet["golden_opening"]
     profile["analysis_sha256"] = digest(profile)
     for name, text in documents.items():
         save("learning/dna/" + name, text)
     overview = "# 参考样本风格分析\n\n" + "\n".join("- " + item for item in limits) + "\n\n" + documents["Writing-DNA.md"]
+    if "golden_opening" in profile:
+        from golden_opening import markdown
+        overview += "\n\n" + markdown(profile["golden_opening"])
     save("learning/reference_profile.md", overview)
     save("learning/dna/profile.json", profile)
     # The existing candidates contract and IDs are deliberately left unchanged.

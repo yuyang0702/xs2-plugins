@@ -4,6 +4,7 @@ Reference Intelligence Script Wrapper
 工作流脚本入口，封装intelligence_api的所有功能
 """
 import argparse
+import os
 import json
 import sys
 import re
@@ -32,6 +33,12 @@ def check_originality(workspace: Path, chapter: str, threshold: float) -> dict:
     if not re.fullmatch(r'[0-9]{4}', chapter) or chapter == '0000':
         raise ValueError('chapter must be a four-digit positive chapter number')
     draft = workspace / f'story/{chapter}/chapter.md'
+    task = os.environ.get('TASK_ID')
+    marker = workspace / f'cache/chapter-handoff/{chapter}/current.json'
+    if task and marker.is_file() and json.loads(marker.read_bytes()).get('writer') == task:
+        if not re.fullmatch(r'[A-Za-z0-9_-]+', task):
+            raise ValueError('Invalid writer task')
+        draft = workspace / f'cache/chapter-handoff/{chapter}/{task}/writer.md'
     if not draft.is_file():
         raise ValueError('Chapter file does not exist')
     if not 0 < threshold <= 1:

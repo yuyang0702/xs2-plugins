@@ -223,6 +223,19 @@ def bind_planning_quotes(contract, sources):
     bound = bind(contract, 'continuity')
     if problems:
         raise ValueError('以下逐字证据不在冻结资料中，请改用该项对应的原文编号或连续原句：' + '、'.join(problems))
+    # A registered name can be proven directly by its unique table row.
+    # Leave aliases and every narrative/quantitative claim to the normal validator.
+    for fact in bound.get('facts', []) if isinstance(bound, dict) else ():
+        if not isinstance(fact, dict) or fact.get('aliases') or not isinstance(fact.get('value'), str):
+            continue
+        name = fact['value'].strip()
+        if not name or name in fact.get('source_quote', ''):
+            continue
+        rows_for_name = {line.strip() for line in sources.splitlines()
+                         if line.strip().startswith('|') and len(line.split('|')) > 2
+                         and line.split('|')[1].strip() == name}
+        if len(rows_for_name) == 1:
+            fact['source_quote'] = rows_for_name.pop()
     return bound
 
 

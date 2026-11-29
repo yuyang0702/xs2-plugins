@@ -23,7 +23,11 @@ def context(root):
     isolated = root / 'isolated-library' / source.name
     if not isolated.exists():
         shutil.copytree(source, isolated)
-    arguments = shlex.split(params['script_args'].replace('{{chapter_number}}', '0001'))
+    defaults = {v['key']: v['default'] for v in workflow['variables']}
+    defaults['chapter_number'] = '0001'
+    arguments = shlex.split(params['script_args'])
+    arguments = [defaults[arg[2:-2]] if arg.startswith('{{') and arg.endswith('}}') else arg
+                 for arg in arguments]
     return subprocess.run([sys.executable, str(isolated / (source.name + '.py')), *arguments],
                           capture_output=True, text=True, encoding='utf-8', cwd=root)
 
@@ -70,13 +74,38 @@ def test_context_uses_only_verified_adopted_blueprint(tmp_path):
     assert context(tmp_path).returncode != 0
 
 
+def test_adopted_chapter_supplies_a_resolvable_writer_brief(tmp_path, monkeypatch):
+    monkeypatch.setenv('TASK_ID', 'task-preview')
+    (tmp_path / 'planning/chapters').mkdir(parents=True)
+    (tmp_path / '.novel-project.json').write_text(json.dumps({
+        'title': '测试书', 'values': {'style_intent': '措辞具体', 'world_direction': 'FUTURE_SECRET'}
+    }), encoding='utf-8')
+    (tmp_path / 'planning/writer_preferences.json').write_text(json.dumps({
+        'chapters': {'0001': ['未透露姓名'], '0002': ['FUTURE_SECRET']}
+    }), encoding='utf-8')
+    assert 'single_writer_context:' not in context(tmp_path).stdout
+    (tmp_path / 'planning/chapters/0001.json').write_text(
+        json.dumps({'title': '开篇', 'goal': '两人仍被困'}), encoding='utf-8')
+    result = context(tmp_path)
+    assert result.returncode == 0, result.stderr
+    target = 'cache/writer-brief/task-preview/0001.md'
+    assert f'<WF_VAR>short_context_file:{target}</WF_VAR>' in result.stdout
+    assert '<WF_VAR>single_writer_context:{{short_context_file}}</WF_VAR>' in result.stdout
+    brief = (tmp_path / target).read_text(encoding='utf-8')
+    assert all(item in brief for item in ('两人仍被困', '未透露姓名', '措辞具体'))
+    assert 'FUTURE_SECRET' not in brief
+
+
 def test_workflow_consumes_context_without_overwriting_it():
     mvp = json.loads((ROOT / 'workflows/mvp/definition.json').read_text(encoding='utf-8'))
     context = next(n for n in mvp['nodes'] if n['id'] == 'script_smart_context')
     variable = next(v for v in mvp['variables'] if v['key'] == 'learning_context')
     assert variable['default'] == 'learning/context/mvp.md'
     assert context['node_params']['script_name'] == 'reference_distill'
-    assert context['node_params']['script_args'] == 'prepare-context --scope mvp --chapter {{chapter_number}}'
+    assert shlex.split(context['node_params']['script_args']) == [
+        'prepare-context', '--scope', 'mvp', '--chapter', '{{chapter_number}}',
+        '--draft-mode', '{{chapter_draft_mode}}',
+    ]
     assert not context['save_output_to_file']
     for workflow in ['mvp', 'reference-distillation']:
         definition = json.loads((ROOT / f'workflows/{workflow}/definition.json').read_text(encoding='utf-8'))

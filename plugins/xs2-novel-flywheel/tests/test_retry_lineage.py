@@ -135,6 +135,26 @@ def test_actual_failed_transport_attempts_block_next_paid_boundary_once(native):
     assert len(guard.retry_history(root,'scene-writing/task-a'))==4
 
 
+def test_planner_history_moves_once_without_spending_writer_budget(native):
+    guard,root,task,host,state,record=start(native)
+    context=record['retry_context']
+    assert guard._logical_group('agent_nw')=='scene-planning'
+    prior='retry/'+context['intent_id']+'/scene-writing'
+    with guard.closing(guard._db(root)) as db, db:
+        plan_id,_=guard._charge_retry(db,prior,'agent_nw','missing citation','planner-source')
+        writer_id,_=guard._charge_retry(db,prior,'agent_sw','connection reset','writer-source')
+        repair_id,_=guard._charge_retry(db,prior,'agent_continuity_writer','connection reset','continuity-source')
+        guard.separate_writing_attempts(db,context)
+        guard.separate_writing_attempts(db,context)
+        observed=db.execute('SELECT scope,sequence FROM logical_retry_observations WHERE source_key=?',
+                            ('planner-source',)).fetchone()
+        assert tuple(observed)==('retry/'+context['intent_id']+'/scene-planning',plan_id)
+    assert [r['sequence'] for r in guard.retry_history(root,'scene-planning/task-a')]==[plan_id]
+    assert [r['sequence'] for r in guard.retry_history(root,'single-draft-writing/task-a')]==[writer_id]
+    assert [r['sequence'] for r in guard.retry_history(root,'continuity-writing/task-a')]==[repair_id]
+    assert guard.retry_history(root,'scene-writing/task-a')==[]
+
+
 @pytest.mark.parametrize('change',['author','code','model_preference'])
 def test_real_context_change_allows_new_intent_after_old_budget_exhaustion(native,monkeypatch,change):
     guard,root,task,host,state,_=start(native);failed(host,task,4)

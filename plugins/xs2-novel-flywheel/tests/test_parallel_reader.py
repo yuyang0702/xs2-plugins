@@ -7,10 +7,56 @@ from test_reader_review_p0 import review,book,blind,final,write
 from test_book_contract import PLUGIN
 
 
+def test_reader_receives_only_this_chapters_approved_facts(tmp_path):
+    m = review()
+    book(tmp_path)
+    write(tmp_path, 'planning/writer_preferences.json', {
+        'continuity': ['无人预知异变'], 'chapters': {'0001': ['摊员未署名'], '0002': ['未公开的后事']}})
+    write(tmp_path, 'planning/chapters/0001.json', {'title': '改道', 'goal': '两人被困'})
+    write(tmp_path, 'cache/story-support/context.md', '已核对的前文')
+    binding = {'chapter_number': '0001'}
+    sources = m.parallel_sources(tmp_path, binding, 'cache/story-support/context.md')
+    facts = m._fact_sources(tmp_path, binding, sources)
+    assert facts['planning/writer_preferences.json'] == '无人预知异变\n摊员未署名'
+    assert json.loads(facts['planning/chapters/0001.json'])['goal'] == '两人被困'
+
+
+def test_fact_reader_redirects_only_identical_evidence(tmp_path):
+    m = review()
+    contract = {'world_sources': [{'path': 'world.md', 'text': '第一行\r\n第二行'}]}
+    raw = json.dumps(contract, ensure_ascii=False)
+    facts = {'book_contract': raw, 'world.md': '第一行\n第二行', 'plan': '本章独有情节'}
+    binding = {'task_id': 'frozen'}
+    assert m._fact_model(tmp_path, binding, facts) == facts
+    write(tmp_path, 'cache/book-contract/frozen/prompt.md', '契约\n' + raw)
+    compact = m._fact_model(tmp_path, binding, facts)
+    assert compact['plan'] == facts['plan'] and 'world_sources[0].text' in compact['world.md']
+    assert 'world_sources' not in compact['book_contract']
+    facts['world.md'] += '新证词'
+    assert m._fact_model(tmp_path, binding, facts)['world.md'] == facts['world.md']
+
+
+def test_parallel_agent_uses_the_compact_file_even_when_it_keeps_the_prepare_snapshot(tmp_path):
+    m = review()
+    book(tmp_path)
+    write(tmp_path, 'cache/story-support/context.md', '本章的核对材料')
+    outputs = m.prepare(tmp_path, '0001', 'compact-review', parallel=True, protocol=2)
+    m.freeze_parallel(tmp_path, outputs['reader_review_binding'], outputs['reader_review_binding_sha'])
+    binding = json.loads((tmp_path / outputs['reader_review_binding']).read_text(encoding='utf8'))
+    facts = m._fact_packet(tmp_path, binding)
+    target = tmp_path / outputs['reader_fact_sources']
+    visible = json.loads(target.read_text(encoding='utf8'))
+    assert visible == m._fact_model(tmp_path, binding, facts)
+    assert visible['book_contract'] != facts['book_contract']
+    write(tmp_path, outputs['reader_fact_sources'], {})
+    with pytest.raises(ValueError, match='模型输入'):
+        m._fact_packet(tmp_path, binding)
+
+
 def test_installed_parallel_profile_freezes_and_checks_required_resources(tmp_path):
     prepared=tmp_path/'prepared';scripts=prepared/'script-libraries/0/xs2-novel-flywheel-xs2'
     shutil.copytree(PLUGIN/'resources/script-library/xs2',scripts,
-        ignore=shutil.ignore_patterns('__pycache__','*.pyc','vendor'))
+        ignore=shutil.ignore_patterns('__pycache__','*.pyc'))
     configs={
         'prompts.json':prepared/'json/prompts/0.json',
         'workflows/reader-sim/definition.json':prepared/'workflows/0/xs2-novel-flywheel-reader-sim/definition.json',

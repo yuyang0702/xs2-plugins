@@ -82,6 +82,18 @@ def counts(db,run_id,chapter,stage):
     return count,attempts
 
 
+def resume_observation(task):
+    nodes=task.get('node_states',{})
+    return {
+        'run_id':task.get('run_id'),
+        'attempts':{key:int(value.get('attempt_count') or 0) for key,value in nodes.items()},
+        'explicit_resumes':{
+            key:[row['attempt_number'] for row in value.get('attempt_history',[])
+                 if row.get('trigger')=='manual_retry' and type(row.get('attempt_number')) is int]
+            for key,value in nodes.items()},
+    }
+
+
 def observe(root,state,stage,task):
     reservation=state.get('serialReservation')
     if not reservation and not task.get('task_id'):return
@@ -100,24 +112,30 @@ def observe(root,state,stage,task):
             raise ValueError('连续派发任务归属不符')
         if row['task_id'] and row['task_id']!=task['task_id']:raise ValueError('重复任务不能复用同一派发凭据')
         status=task.get('status','bound')
-        observation={'run_id':task.get('run_id'),'attempts':{key:int(value.get('attempt_count') or 0) for key,value in task.get('node_states',{}).items()}}
+        observation=resume_observation(task)
         if row['status'] in ('completed','failed','stopped','cancelled'):
             old=db.execute('SELECT data FROM serial_task_observations WHERE reservation_id=?',(reservation,)).fetchone()
             previous=json.loads(old['data']) if old else {}
-            # A downstream node's first execution is ordinary progress, not a
-            # restored attempt. Count only repeated executions beyond that base.
+            # Attempt counters detect a resume that finished between polls.
+            # Only explicit resumes are charged here. Internal review loops
+            # already use their own guard and may run many times in one resume.
             delta=sum(max(0,n-max(1,previous.get('attempts',{}).get(key,0))) for key,n in observation['attempts'].items())
+            explicit=sum(n>previous.get('attempts',{}).get(key,0)
+                         for key,attempts in observation['explicit_resumes'].items() for n in attempts)
             resumed=(status=='resume_pending' or delta>0 or (observation['run_id'] and observation['run_id']!=previous.get('run_id')))
             if not resumed and status==row['status']:return
             if row['status'] not in ('failed','stopped') or not resumed:raise ValueError('已结束任务缺少有效恢复证据')
             limits={'max_dispatches':10000,'max_stage_attempts':8,**(serial().contract(root) or {}).get('run_limits',{})}
             run=db.execute('SELECT created FROM serial_runs WHERE id=?',(row['run_id'],)).fetchone()
             elapsed=time.time()-run['created']
-            if elapsed<0 or ('max_elapsed_seconds' in limits and elapsed>limits['max_elapsed_seconds']):
+            if status!='completed' and (elapsed<0 or ('max_elapsed_seconds' in limits and elapsed>limits['max_elapsed_seconds'])):
                 raise ValueError('恢复已达到连续运行时间预算上限')
             total,attempts=counts(db,row['run_id'],row['chapter'],stage)
-            cost=max(1,delta)
-            if total+cost>limits['max_dispatches'] or attempts+cost>limits['max_stage_attempts']:raise ValueError('恢复已达到连续运行预算上限')
+            cost=max(1,explicit)
+            # A verified completion is already durable. Record its full cost
+            # even if it crossed the admission limit between polls.
+            if status!='completed' and (total+cost>limits['max_dispatches'] or attempts+cost>limits['max_stage_attempts']):
+                raise ValueError('恢复已达到连续运行预算上限')
             db.execute('INSERT INTO serial_resumes VALUES(?,?,?,?)',(str(uuid4()),reservation,cost,time.time()))
         db.execute('UPDATE serial_dispatches SET task_id=?,status=? WHERE id=?',(task['task_id'],status,reservation))
         db.execute('INSERT OR REPLACE INTO serial_task_observations VALUES(?,?)',(reservation,json.dumps(observation)))

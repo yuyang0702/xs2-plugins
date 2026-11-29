@@ -12,7 +12,8 @@ def update(root=PLUGIN):
         'creative_latitude', root / 'resources/script-library/xs2/prose_policy/creative_latitude.py')
     policy = importlib.util.module_from_spec(spec); spec.loader.exec_module(policy)
     path = root / 'resources/prompts.json'
-    data = json.loads(path.read_text(encoding='utf-8'))
+    original = path.read_text(encoding='utf-8')
+    data = json.loads(original)
     characters = {'novel-short-character', 'novel-character-skeleton', 'novel-character-belief',
                   'novel-character-deep', 'novel-character-voice', 'novel-character-semantic-review'}
     planners = {'novel-director', 'novel-outliner', 'novel-volume-outliner', 'novel-story-planner',
@@ -71,7 +72,8 @@ def update(root=PLUGIN):
         for section in data['agents'][name]['sections']:
             for before, after in replacements.items():
                 section['content'] = section['content'].replace(before, after)
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+    if data != json.loads(original):
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
 
 
 if __name__ == '__main__':

@@ -29,7 +29,8 @@
           "--stage",
           "mvp",
           "--chapter",
-          "{{chapter_number}}"
+          "{{chapter_number}}",
+          "--chapter-handoff"
         ],
         "timeout": 30
       }
@@ -162,7 +163,7 @@
         "script_type": "python",
         "script_group": "xs2",
         "script_name": "reference_distill",
-        "script_args": "prepare-context --scope mvp --chapter {{chapter_number}}",
+        "script_args": "prepare-context --scope mvp --chapter {{chapter_number}} --draft-mode {{chapter_draft_mode}}",
         "timeout": "60"
       },
       "auto_flow": false,
@@ -1502,7 +1503,7 @@
     },
     {
       "id": "script_render_si",
-      "label": "渲染 → chapter.md",
+      "label": "保存本次写手交稿",
       "node_type": "script",
       "agent_type": "default",
       "system_prompt_template": "",
@@ -1516,7 +1517,7 @@
         "script_source": "library",
         "script_type": "python",
         "script_name": "local_archive",
-        "script_args": "render --inputs cache/si/body.json --outputs story/{{chapter_number}}/chapter.md",
+        "script_args": "render --inputs cache/si/body.json --outputs {{handoff_writer_body}}",
         "timeout": 30,
         "script_group": "nvl"
       },
@@ -7906,7 +7907,7 @@
       "label": "合稿全文连贯性审稿",
       "node_type": "agent",
       "agent_type": "xs2-continuity-reviewer",
-      "first_message": "{{continuity_review_input}}",
+      "first_message": "{{continuity_review_input}}\n【返回格式：以下schema与程序验证器一致，只约束JSON结构，不规定小说风格】\n<OUTPUT_SCHEMA>\n{\n  \"type\": \"object\",\n  \"properties\": {\n    \"sha256\": {\n      \"type\": \"string\"\n    },\n    \"redundancy_checked\": {\n      \"type\": \"boolean\"\n    },\n    \"pair_checks\": {\n      \"type\": \"object\"\n    },\n    \"issues\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"object\"\n      }\n    }\n  },\n  \"required\": [\n    \"sha256\",\n    \"redundancy_checked\",\n    \"issues\"\n  ],\n  \"additionalProperties\": false\n}\n</OUTPUT_SCHEMA>\n仅输出该结构的JSON对象，不用Markdown围栏；说明放入指定文字字段，布尔字段只用true/false，数组字段即使只有一项也须用数组。",
       "var_bindings": {
         "continuity_review_input": {
           "var_key": "continuity_review_input",
@@ -7914,7 +7915,6 @@
         }
       },
       "node_params": {
-        "first_message_source_variable": "continuity_review_input",
         "json_output_schema": {
           "type": "object",
           "properties": {
@@ -7985,7 +7985,7 @@
       "label": "定点返修连贯性问题",
       "node_type": "agent",
       "agent_type": "xs2-continuity-writer",
-      "first_message": "{{continuity_writer_input}}",
+      "first_message": "{{continuity_writer_input}}\n【返回格式：以下schema与程序验证器一致，只约束JSON结构，不规定小说风格】\n<OUTPUT_SCHEMA>\n{\n  \"type\": \"object\",\n  \"properties\": {\n    \"sha256\": {\n      \"type\": \"string\"\n    },\n    \"edits\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"object\"\n      }\n    }\n  },\n  \"required\": [\n    \"sha256\",\n    \"edits\"\n  ],\n  \"additionalProperties\": false\n}\n</OUTPUT_SCHEMA>\n仅输出该结构的JSON对象，不用Markdown围栏；说明放入指定文字字段，布尔字段只用true/false，数组字段即使只有一项也须用数组。",
       "var_bindings": {
         "continuity_writer_input": {
           "var_key": "continuity_writer_input",
@@ -7993,7 +7993,6 @@
         }
       },
       "node_params": {
-        "first_message_source_variable": "continuity_writer_input",
         "json_output_schema": {
           "type": "object",
           "properties": {
@@ -8056,7 +8055,7 @@
       "label": "返修后重新通读全文",
       "node_type": "agent",
       "agent_type": "xs2-continuity-reviewer",
-      "first_message": "{{continuity_verify_input}}",
+      "first_message": "{{continuity_verify_input}}\n【返回格式：以下schema与程序验证器一致，只约束JSON结构，不规定小说风格】\n<OUTPUT_SCHEMA>\n{\n  \"type\": \"object\",\n  \"properties\": {\n    \"sha256\": {\n      \"type\": \"string\"\n    },\n    \"redundancy_checked\": {\n      \"type\": \"boolean\"\n    },\n    \"pair_checks\": {\n      \"type\": \"object\"\n    },\n    \"issues\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"object\"\n      }\n    }\n  },\n  \"required\": [\n    \"sha256\",\n    \"redundancy_checked\",\n    \"issues\"\n  ],\n  \"additionalProperties\": false\n}\n</OUTPUT_SCHEMA>\n仅输出该结构的JSON对象，不用Markdown围栏；说明放入指定文字字段，布尔字段只用true/false，数组字段即使只有一项也须用数组。",
       "var_bindings": {
         "continuity_verify_input": {
           "var_key": "continuity_verify_input",
@@ -8064,7 +8063,6 @@
         }
       },
       "node_params": {
-        "first_message_source_variable": "continuity_verify_input",
         "json_output_schema": {
           "type": "object",
           "properties": {
@@ -8146,7 +8144,8 @@
         "x": 1200,
         "y": 3880
       },
-      "auto_flow": true
+      "auto_flow": true,
+      "enable_reject_upstream": true
     },
     {
       "id": "script_continuity_finish",
@@ -10817,6 +10816,24 @@
       "default": "meta/conflict_ledger.md",
       "hidden": true,
       "required": false
+    },
+    {
+      "key": "handoff_writer_body",
+      "name": "本次写手交稿",
+      "type": "text",
+      "default": "",
+      "hidden": true,
+      "required": false,
+      "source_type": "output"
+    },
+    {
+      "key": "chapter_draft_mode",
+      "name": "重写方式",
+      "type": "text",
+      "default": "fresh",
+      "required": false,
+      "source_type": "input",
+      "description": "fresh 按已采用章纲重写，preserve 参考原章节措辞。"
     }
   ],
   "gateways": [

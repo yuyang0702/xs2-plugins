@@ -21,6 +21,7 @@ def load(name,path):
     spec=importlib.util.spec_from_file_location(name,path);m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m);return m
 
 
+quality=load('composition_quality',HERE/'console_service/length_quality.py')
 support=load('composition_support',HERE/'story_support/story_support.py')
 book=load('composition_book',HERE/'prose_policy/book_contract.py')
 model_packet=load('composition_model_view',HERE/'prose_policy/context_packet.py')
@@ -124,8 +125,8 @@ def effective(root,chapter,task=''):
         'words_per_chapter':f"{quota['minimum']}-{quota['maximum']}"} if quota else {}
 
 
-def sources(root,chapter):
-    paths={'.novel-project.json',f'story/{chapter}/chapter.md',f'story/{chapter}/reader_report.json',f'planning/chapters/{chapter}.json',
+def sources(root,chapter,body_path):
+    paths={'.novel-project.json',body_path,f'story/{chapter}/reader_report.json',f'planning/chapters/{chapter}.json',
         f'planning/composition-conflicts/{chapter}.json',
         'meta/length_policy.json','meta/longrun_contract.json','meta/narrative_contract.json','meta/serial_contract.json',
         *support.CHECKPOINT_FILES}
@@ -194,7 +195,7 @@ def fixed_edit(root,chapter,task,accepted_sha=None):
     if receipt['chapter']!=chapter or receipt['task_id']!=task:
         raise ValueError('局部删句的篇幅凭据不属于当前任务')
     hashes=dict(receipt['source_hashes'])
-    body_path=f'story/{chapter}/chapter.md'
+    body_path=model_packet.composition_body_path(receipt)
     if accepted_sha and accepted_sha==receipt['edit']['candidate_sha256'] and support.digest(root,body_path)==accepted_sha:
         hashes[body_path]=accepted_sha
     support.verify(root,hashes)
@@ -208,7 +209,7 @@ def fixed_deletion(root,request,quality):
             or request['conflict'] or request.get('prior_unreviewed_plan')):
         return None
     if bounds[0]<config.get('minimum',1) or bounds[1]>config.get('maximum',200000):return None
-    chapter=request['chapter'];body_path=f'story/{chapter}/chapter.md'
+    chapter=request['chapter'];body_path=request['body_path']
     report=request['reader_report'] or {}
     if (not request['body'] or report.get('assessment_scope')!='whole_chapter' or report.get('verdict')!='pass'
             or report.get('body_sha256')!=request['source_hashes'][body_path] or report.get('issues')!=[]
@@ -241,7 +242,6 @@ def fixed_deletion(root,request,quality):
 def prepare(root,chapter,task,target,ownership='inherit',*,polish_pass='',feedback_file=None,advisory=False):
     if advisory:
         return {'enabled': False}
-    quality=load('composition_quality',HERE/'console_service/length_quality.py')
     ownership={'沿用本书':'inherit','作者硬性范围':'author','按内容规划':'planner'}.get(ownership,ownership)
     if ownership not in ('inherit','author','planner'):raise ValueError('未知篇幅归属选项')
     if ownership!='inherit':
@@ -259,14 +259,15 @@ def prepare(root,chapter,task,target,ownership='inherit',*,polish_pass='',feedba
     chapter=quality.chapter_number(chapter);config=policy(root)
     if config is None:return {'enabled':False}
     values=support.load(root,'.novel-project.json',{}).get('values',{})
-    hashes=sources(root,chapter);feedback=values.get('author_feedback_file') or ''
+    body_path=quality.handoff().work_body(root, chapter, task)
+    hashes=sources(root,chapter,body_path);feedback=values.get('author_feedback_file') or ''
     author,advice,selected=feedback_layers(root)
     frozen=book.freeze(root,task,chapter=chapter)
     for path in (frozen['path'],frozen['prompt_file']):hashes[path]=support.digest(root,path)
     progress=support.load(root,'observability/report.json',{}).get('progress',{})
     project=support.load(root,'.novel-project.json',{})
     total=support.load(root,'meta/longrun_contract.json',{}).get('target_new_characters')
-    body=support.read(root,f'story/{chapter}/chapter.md')
+    body=support.read(root,body_path)
     nominal = values.get('target_word_count', '')
     selected_range = quality.target_range(target or nominal)
     author_range = selected_range if config['ownership'] == 'author' or selected_range != quality.target_range(nominal) else None
@@ -278,7 +279,7 @@ def prepare(root,chapter,task,target,ownership='inherit',*,polish_pass='',feedba
         'intent':intent(root),
         'nominal_target':target,'author_range':list(author_range) if author_range else None,
         'book_contract':planning_contract(root,chapter,frozen['contract']),'book_contract_sha256':frozen['sha256'],
-        'source_hashes':hashes,
+        'body_path':body_path,'source_hashes':hashes,
         'body':body,'reader_report':support.load(root,f'story/{chapter}/reader_report.json'),
         'chapter_plan':support.load(root,f'planning/chapters/{chapter}.json'),
         'author_feedback':author,'automatic_revision_advice':advice,'authored_selection':selected,
@@ -315,7 +316,7 @@ def prepare(root,chapter,task,target,ownership='inherit',*,polish_pass='',feedba
         edit=fixed_deletion(root,request,quality)
         if edit:
             hashes={**hashes,**feedback_hashes}
-            receipt={'chapter':chapter,'task_id':task,'source_hashes':hashes,'edit':edit,'feedback_path':selected_feedback}
+            receipt={'chapter':chapter,'task_id':task,'body_path':body_path,'source_hashes':hashes,'edit':edit,'feedback_path':selected_feedback}
             support.archive_store().publish_views(root,lambda write:write(root,base+'/fixed-edit.json',receipt),
                 lambda:(support.verify(root,hashes) or hashes))
             return {'enabled':False,'fixed_edit':True}
@@ -382,8 +383,9 @@ def prior_revision(request):
     """Carry diagnostics as pending material, never as author rules or facts."""
     conflict=request.get('conflict') or {};report=conflict.get('review_report') or {}
     candidate=conflict.get('rejected_candidate')
+    source_sha=request['source_hashes'].get(model_packet.composition_body_path(request))
     if (not isinstance(candidate,str) or report.get('compatible') is not True
-            or conflict.get('source_sha256')!=request['source_hashes'].get(f"story/{request['chapter']}/chapter.md")
+            or not source_sha or conflict.get('source_sha256')!=source_sha
             or report.get('book_contract_sha256')!=request.get('book_contract_sha256',book.digest(request['book_contract']))):return None
     if report.get('candidate_sha256')!=hashlib.sha256(candidate.encode()).hexdigest():
         raise ValueError('待复核候选与历史诊断来源不符')

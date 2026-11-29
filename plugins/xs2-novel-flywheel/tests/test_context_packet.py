@@ -112,6 +112,17 @@ def test_critic_shares_exact_context_text_without_losing_the_reader_report():
     p.verify(view,data,'critic')
 
 
+def test_partial_source_ranges_restore_without_losing_different_context_or_line_endings():
+    p = module()
+    common = ''.join(f'{i} 这行也是冻结的资料。\n' for i in range(40))
+    context = '上下文自己的开头\n' + common + '单独一条结论。'
+    data = {'source_body': '正文。', 'confirmed_context': context, 'shared_context_lines': True,
+            'book_contract': {'world_sources': [{'text': ('前言\n' + common + '后记').replace('\n','\r\n')}]}}
+    view = {**data, 'confirmed_context': p.review_context_refs(data)}
+    assert any(isinstance(part, dict) and 'lines' in part for part in view['confirmed_context']['parts'])
+    assert p.restore_review_context(view) == context
+
+
 def test_reviewer_compacts_paragraph_labels_and_whitespace_without_changing_evidence_ids():
     p=module()
     source='\ufeff开场。\r\n\r\n下一段。\n\n \r\n原句。'+('\r\n\r\n保留。'*10)+'\r\n'

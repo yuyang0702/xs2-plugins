@@ -166,8 +166,10 @@ def fixture_zhuque_transport(root, raw, monkeypatch):
     import shutil
     from src.workflow import script_library
     from src.workflow.runtime_guards import RUNTIME_GUARD_KEY
-    library = shutil.copytree(PLUGIN/'resources/script-library', root/'fixture-library',
-                              ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+    # The downstream reviewers bind the script, prompt and workflow bytes together.
+    resources = shutil.copytree(PLUGIN/'resources', root/'fixture-resources',
+                                ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+    library = resources/'script-library'
     catalog = script_library.ScriptLibraryCatalog(library)
     monkeypatch.setattr(script_library, 'get_script_library', lambda: catalog)
     prepare = next(n for n in raw['nodes'] if n['id'] == 'script_local_prepare')
@@ -240,7 +242,8 @@ def test_real_scheduler_retries_only_responsible_role_and_passes_actual_report_o
         cm.accept(tmp_path,'cache-origin',plan,{'request_digest':req['request_digest'],'plan_digest':cm.identity(plan),
             'verdict':'approve','scope_preserved':True,'length_feasible':True,'reason':'依照本书。',
             'checks':[{'segment_id':'quiet','develops_function':True,'style_basis':'允许回环','reason':'有作用。'}]})
-    raw=literary_graph(json.loads((PLUGIN/'resources/workflows/polish/definition.json').read_text(encoding='utf8')))
+    raw=literary_graph(json.loads((PLUGIN/'resources/workflows/polish/definition.json').read_text(encoding='utf8')),
+                       keep_production_boundary=True)
     library = PLUGIN/'resources/script-library'
     if first_problem == 'zhuque':
         put(tmp_path, 'zhuque-options.json', {'enabled': True, 'reference_text': '同文通过稿里的潮声。'})
@@ -250,6 +253,17 @@ def test_real_scheduler_retries_only_responsible_role_and_passes_actual_report_o
         next(n for n in raw['nodes'] if n['id']=='script_local_prepare')['node_params']['script_argv'].remove('--blind-scenes')
     wf=WorkflowDef.from_dict(raw);assert not wf.validate()
     calls=[];m=module();out=m.locations('cache/local-revision/scheduler-local')
+    handoff = policy().length_quality().handoff()
+    def continuity_packet(node, message):
+        # The role receives the frozen manuscript packet followed by its output contract.
+        data = message.split('\n\n', 1)[1]
+        packet, end = json.JSONDecoder().raw_decode(data)
+        suffix = data[end:]
+        visible = suffix.split('<OUTPUT_SCHEMA>', 1)[1].split('</OUTPUT_SCHEMA>', 1)[0]
+        definition = next(item for item in wf.nodes if item.id == node)
+        assert json.loads(visible) == definition.node_params['json_output_schema']
+        return packet
+
     class Manager:
         sessions={};main_session_id=''
         async def create_sub_session(self,**kwargs):
@@ -291,7 +305,7 @@ def test_real_scheduler_retries_only_responsible_role_and_passes_actual_report_o
                 output={'ballot':ballot['ballot'],'scenes':[{'id':scene['id'],'prefer':side,'exceptions':[],
                          'voice_quote':'第二段简明。','redundant_quote':'','reason':'这一句收得干净。'}]}
             elif node=='agent_continuity_review':
-                packet=json.loads(kwargs['task_description'].split('\n\n',1)[1])
+                packet=continuity_packet(node, kwargs['task_description'])
                 assert packet['正文'] and '伏笔' in kwargs['task_description']
                 output={'sha256':packet['sha256'],'redundancy_checked':True,'pair_checks':dict.fromkeys(packet.get('待逐对核对',{}),'distinct'),'issues':[]}
                 if first_problem=='continuity':
@@ -299,11 +313,11 @@ def test_real_scheduler_retries_only_responsible_role_and_passes_actual_report_o
                     output['issues']=[{'category':'payoff','target':one['id'],'problem':'测试返修范围。',
                         'evidence':[{'id':r['id'],'quote':r['text']} for r in (one,two)]}]
             elif node=='agent_continuity_writer':
-                packet=json.loads(kwargs['task_description'].split('\n\n',1)[1])
+                packet=continuity_packet(node, kwargs['task_description'])
                 assert packet['目标']==['p0001']
                 output={'sha256':packet['sha256'],'edits':[{'id':'p0001','text':'第一段也保留。'}]}
             elif node=='agent_continuity_verify':
-                packet=json.loads(kwargs['task_description'].split('\n\n',1)[1])
+                packet=continuity_packet(node, kwargs['task_description'])
                 assert '第一段也保留。' in kwargs['task_description'] and len(packet['正文'])>=3
                 output={'sha256':packet['sha256'],'redundancy_checked':True,'pair_checks':dict.fromkeys(packet.get('待逐对核对',{}),'distinct'),'issues':[]}
             elif node=='agent_zhuque_rounds':
@@ -319,6 +333,12 @@ def test_real_scheduler_retries_only_responsible_role_and_passes_actual_report_o
                     else:
                         assert 'p0003-s3' in prompt
                         output = {'id': 'p0003-s3', 'reference_id': 'p0002', 'replacement': '潮水还会回来。'}
+            elif node == 'agent_blind_reader':
+                output = {'summary': '复读了本轮完整稿。', 'issues': [], 'decisions': [],
+                          'coverage': {'first_exchange': [], 'key_turn': ['p0003']}}
+            elif node == 'agent_context_reader':
+                output = {'summary': '上下文未与稿件冲突。', 'issues': [],
+                          'revision_scope': {'mode': 'unrestricted', 'summary': '无需返修。', 'assessments': []}}
             elif first_problem in ('blind','zhuque'):
                 ctx=m.read(tmp_path/out['revision_review_input'])
                 output={'protocol':'local-review-v3','compatible':True,'issues':[],'change_reviews':[],'added_text_reviews':[],
@@ -359,6 +379,16 @@ def test_real_scheduler_retries_only_responsible_role_and_passes_actual_report_o
         node_type='script'
         async def execute(self,ctx):
             params=ctx.node_def.node_params
+            # The in-memory engine has no on-disk host lease. Run the same chapter
+            # handoff operations as the native boundaries on the actual files.
+            if ctx.node_def.id == 'script_production_start':
+                assert '--chapter-handoff' in params['script_argv']
+                handoff.start(tmp_path, 'polish', '0001', ctx.task_id)
+                body = handoff.work_body(tmp_path, '0001', ctx.task_id)
+                return NodeResult(status='completed', outputs={'handoff_body': body, 'chapter_file': body})
+            if ctx.node_def.id == 'script_production_finish':
+                handoff.publish(tmp_path, '0001', ctx.task_id)
+                return NodeResult(status='completed')
             if 'script_argv' in params:argv=[await resolve_placeholders(x,ctx.parameter_values,wf.variables,str(tmp_path)) for x in params['script_argv']]
             else:argv=shlex.split(await resolve_placeholders(params['script_args'],ctx.parameter_values,wf.variables,str(tmp_path)))
             script=library/params['script_group']/params['script_name']/(params['script_name']+'.py')
@@ -379,7 +409,8 @@ def test_real_scheduler_retries_only_responsible_role_and_passes_actual_report_o
     monkeypatch.setattr(engine,'_save_task_state',no_save);monkeypatch.setattr(engine,'_push_wf_task_update',lambda *_:None)
     state=json.loads((tmp_path/'.novel-project.json').read_text(encoding='utf8'))
     values={v['key']:v.get('default','') for v in raw['variables']};values.update(policy().parameters(state,raw))
-    task=WorkflowTask(task_id='scheduler-local',workflow_id=wf.workflow_id,status='running',parameter_values=values)
+    task=WorkflowTask(task_id='scheduler-local',workflow_id=wf.workflow_id,status='running',parameter_values=values,
+                      snapshot_definition=raw)
     async def run():
         for _ in range(8):
             for key,value in list(task.node_states.items()):
@@ -405,12 +436,19 @@ def test_real_scheduler_retries_only_responsible_role_and_passes_actual_report_o
         conflict = json.loads((tmp_path/'planning/composition-conflicts/0001.json').read_text(encoding='utf-8'))
         assert conflict['evidence'] == ['第二段重复说明。']
         assert conflict['no_publication'] is True
+        working = tmp_path / task.parameter_values['handoff_body']
+        assert working != tmp_path/'story/0001/chapter.md'
+        working.write_bytes(BODY.replace('第一段保留。', '另一次修改。').encode())
+        with pytest.raises(ValueError, match='已有变化'):
+            m.verify_conflict(tmp_path, task.to_dict())
         assert (tmp_path/'story/0001/chapter.md').read_bytes()==BODY.encode()
         return
     assert outcome=='completed',(calls,{k:s.status for k,s in task.node_states.items() if k.startswith('agent_')},
                                  {k:s.error for k,s in task.node_states.items() if s.error})
     assert task.node_states['script_local_commit'].status == 'completed', {
         k: s.status for k, s in task.node_states.items() if 'zhuque' in k or k == 'script_local_commit'}
+    assert all(task.node_states[key].status == 'completed'
+               for key in ('script_continuity_finish', 'script_reader_merge', 'script_production_finish'))
     expected={'stale':['agent_sc','agent_pl','agent_local_review','agent_local_review'],
               'quality':['agent_sc','agent_pl','agent_local_review'],
               'combined':['agent_sc','agent_pl','agent_local_review','agent_local_review','agent_local_review'],
@@ -427,7 +465,8 @@ def test_real_scheduler_retries_only_responsible_role_and_passes_actual_report_o
     expected[first_problem].insert(
         3 if first_problem=='continuity' else expected[first_problem].index('agent_zhuque_rounds') if first_problem=='zhuque' else len(expected[first_problem]),
         'agent_continuity_review')
-    assert calls==expected[first_problem]
+    assert set(calls[-2:]) == {'agent_blind_reader', 'agent_context_reader'}
+    assert calls[:-2]==expected[first_problem]
     policy().verify_completion(tmp_path,state,'polish',task.to_dict())
     replacement='第二段简明。' if first_problem in ('blind','zhuque','stale','catalog_refs','unknown_catalog_refs','planned_budget','cached_budget','compact_report','confirmed_reader') else '第二段只保留新信息。'
     result=BODY.replace('第二段重复说明。',replacement)

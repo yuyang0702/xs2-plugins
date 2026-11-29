@@ -34,8 +34,8 @@ def test_default_author_range_is_not_automatically_reduced(tmp_path):
     assert not (tmp_path/'planning/length/0002.json').exists()
 
 
-@pytest.mark.parametrize('condition',['exact','frozen','different_feedback','ambiguous','too_short','planner','stale'])
-def test_single_explicit_deletion_uses_measured_author_range_only_when_bound(tmp_path,condition):
+@pytest.mark.parametrize('condition',['exact','frozen','handoff','different_feedback','ambiguous','too_short','planner','stale'])
+def test_single_explicit_deletion_uses_measured_author_range_only_when_bound(tmp_path,condition,monkeypatch):
     from test_local_revision import module as local_module
     m=module();local=local_module();chapter='0001';task='single-deletion'
     body='先说条件。重复解释。继续收拾。'
@@ -47,11 +47,14 @@ def test_single_explicit_deletion_uses_measured_author_range_only_when_bound(tmp
     selected='cache/frozen/feedback.md' if condition in ('frozen','different_feedback') else 'feedback.md'
     if selected!='feedback.md':put(tmp_path,selected,feedback if condition=='frozen' else '去掉另一句。')
     put(tmp_path,'story/0001/chapter.md',body)
+    if condition == 'handoff':
+        m.quality.handoff().start(tmp_path, 'polish', chapter, task)
+        monkeypatch.setenv('TASK_ID', task)
     put(tmp_path,'story/0001/reader_report.json',{'assessment_scope':'whole_chapter','verdict':'pass','issues':[],
         'body_sha256':'old' if condition=='stale' else m.support.digest(tmp_path,'story/0001/chapter.md'),
         'fact_review':{'verdict':'pass'},'expression_review':{'verdict':'pass'}})
     request=m.prepare(tmp_path,chapter,task,target,polish_pass='content',feedback_file=selected)
-    if condition not in ('exact','frozen'):
+    if condition not in ('exact','frozen','handoff'):
         assert request['enabled']
         return
     assert not request['enabled'] and request['fixed_edit']
@@ -68,6 +71,15 @@ def test_single_explicit_deletion_uses_measured_author_range_only_when_bound(tmp
     put(tmp_path,out['revision_patch_path'],fixed['patch'])
     local.candidate(tmp_path,out['revision_dir'])
     assert json.loads((tmp_path/out['revision_review_input']).read_text(encoding='utf-8'))['candidate']=='先说条件。继续收拾。'
+    if condition == 'handoff':
+        handoff_body = m.quality.handoff().work_body(tmp_path, chapter, task)
+        put(tmp_path, handoff_body, '先说条件。继续收拾。')
+        monkeypatch.delenv('TASK_ID')
+        assert m.fixed_edit(tmp_path, chapter, task, fixed['candidate_sha256'])['edit'] == fixed
+        put(tmp_path, handoff_body, '作者修改了交接稿。')
+        put(tmp_path, 'story/0001/chapter.md', '先说条件。继续收拾。')
+        with pytest.raises(ValueError, match='过期'):
+            m.fixed_edit(tmp_path, chapter, task, fixed['candidate_sha256'])
 
 
 @pytest.mark.parametrize('mode,fields,expected',[
@@ -93,7 +105,7 @@ def test_installed_resource_layout_prepares_same_hard_range_and_detects_profile_
     prepared=tmp_path/'prepared'
     scripts=prepared/'script-libraries/0/xs2-novel-flywheel-xs2'
     shutil.copytree(PLUGIN/'resources/script-library/xs2',scripts,
-        ignore=shutil.ignore_patterns('__pycache__','*.pyc','vendor'))
+        ignore=shutil.ignore_patterns('__pycache__','*.pyc'))
     config_paths={
         'agents.json':prepared/'json/agents/0.json',
         'prompts.json':prepared/'json/prompts/0.json',
@@ -306,3 +318,39 @@ def test_medium_critic_findings_remain_explicit_revision_goals():
     rows=revision_module().goals({}, {'issues':[{'severity':'medium','suggestion':'压缩同义确认。','evidence':['原句。']}],
         'blocking_issues':[]})
     assert rows==[{'id':'critic-0','goal':'压缩同义确认。','excerpts':['原句。']}]
+
+
+@pytest.mark.parametrize('reviewed_handoff', [True, False])
+def test_replan_compares_diagnostics_to_frozen_handoff_bytes(tmp_path, reviewed_handoff):
+    m, _, plan, review = prepared(tmp_path)
+    chapter, task = '0002', 'next-plan'
+    handoff = m.quality.handoff()
+    handoff.start(tmp_path, 'polish', chapter, task)
+    body_path = handoff.work_body(tmp_path, chapter, task)
+    candidate = '台上只剩下她。\r\n她把伞收起来。'
+    (tmp_path / body_path).write_bytes(candidate.encode())
+    formal = f'story/{chapter}/chapter.md'
+    conflict = {
+        'task_id': 'previous-task',
+        'source_sha256': m.support.digest(tmp_path, body_path if reviewed_handoff else formal),
+        'rejected_candidate': candidate,
+        'review_report': {
+            'compatible': True, 'candidate_sha256': m.support.digest(tmp_path, body_path),
+            'book_contract_sha256': m.book.digest(m.book.resolve(tmp_path)),
+        },
+    }
+    put(tmp_path, f'planning/composition-conflicts/{chapter}.json', conflict)
+    request = m.prepare(tmp_path, chapter, task, '3500-4000')
+    legacy = dict(request)
+    legacy.pop('body_path')
+    for packet in (request, legacy):
+        shown = m.model_packet.composition(packet)['conflict']
+        if reviewed_handoff:
+            assert shown == conflict
+        else:
+            assert shown['status'] == 'stale_not_authoritative'
+        assert bool(m.prior_revision(packet)) == reviewed_handoff
+    plan['request_digest'] = request['request_digest']
+    review.update(request_digest=request['request_digest'], plan_digest=m.identity(plan))
+    quota = m.accept(tmp_path, task, plan, review)
+    assert bool(quota['prior_revision']) == reviewed_handoff

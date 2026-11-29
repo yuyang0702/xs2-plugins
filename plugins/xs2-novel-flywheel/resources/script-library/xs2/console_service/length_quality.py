@@ -40,6 +40,18 @@ class FragmentToneError(ValueError):
     pass
 
 
+@lru_cache(maxsize=1)
+def handoff():
+    spec = importlib.util.spec_from_file_location('chapter_handoff', Path(__file__).with_name('chapter_handoff.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def work_body(root, chapter):
+    return handoff().work_body(root, chapter)
+
+
 def safe_path(root, relative):
     root = Path(root).resolve()
     path = (root / relative).resolve()
@@ -146,7 +158,7 @@ def is_blocking(result):
 
 def assess(root, chapter, target='', *, advisory=False):
     chapter = chapter_number(chapter)
-    body = safe_path(root, f'story/{chapter}/chapter.md')
+    body = safe_path(root, work_body(root, chapter))
     if not body.is_file():
         raise ValueError('缺少本章正文，无法核对实际字数')
     raw = body.read_bytes()
@@ -244,7 +256,7 @@ def gesture_review_context(text):
 def prepare_guidance(root, chapter, target='', *, advisory=False):
     result = assess(root, chapter, target, advisory=advisory)
     relative = f'cache/quality/{chapter}/length_context.md'
-    source = safe_path(root, f'story/{chapter}/chapter.md')
+    source = safe_path(root, work_body(root, chapter))
     hints = gesture_review_context(source.read_text(encoding='utf-8-sig')) if source.is_file() else ''
     atomic_text(safe_path(root, relative), guidance(result) + hints)
     atomic_text(safe_path(root, f'quality/length/{chapter}.json'), json.dumps(result, ensure_ascii=False, indent=2) + '\n')
@@ -271,7 +283,7 @@ def gate_report(root, chapter, target, report):
     if report.get('body_sha256') and report['body_sha256'] != result['body_sha256']:
         raise ValueError('读者报告绑定的正文已变化，请重新评估')
     gated = copy.deepcopy(report)
-    expression_gate(gated, safe_path(root, f'story/{chapter}/chapter.md').read_text(encoding='utf-8-sig'))
+    expression_gate(gated, safe_path(root, work_body(root, chapter)).read_text(encoding='utf-8-sig'))
     previous = gated.get('length_check') or {}
     gated['length_check'] = result
     if is_blocking(result):
@@ -300,7 +312,7 @@ def gate_report(root, chapter, target, report):
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         module.verify_report_scope(root, gated)
-        gated = module.gate_review(gated, safe_path(root, f'story/{chapter}/chapter.md').read_text(encoding='utf-8-sig'))
+        gated = module.gate_review(gated, safe_path(root, work_body(root, chapter)).read_text(encoding='utf-8-sig'))
     return gated
 
 
@@ -378,7 +390,7 @@ def correction_feedback(root, state, result):
     if state.get('writerModel') or 'lengthRepairModel' in state:
         profile = hashlib.sha256(str(state.get('writerModel') or '').encode('utf-8')).hexdigest()[:12]
         folder += '/model-' + profile
-    body = safe_path(root, f'story/{number}/chapter.md')
+    body = safe_path(root, work_body(root, number))
     if hashlib.sha256(body.read_bytes()).hexdigest() != result['body_sha256']:
         raise ValueError('字数检查后正文已变化，请重新核对')
     before = safe_path(root, folder + '/before.md')
@@ -450,7 +462,7 @@ def prepare_execution(root, chapter, target='', scope='content', *, policy_runti
     result = assess(root, chapter, target)
     if result.get('ownership') and not is_blocking(result):
         return outputs
-    body_path = f'story/{chapter}/chapter.md'
+    body_path = work_body(root, chapter)
     body = safe_path(root, body_path).read_bytes()
     if hashlib.sha256(body).hexdigest() != result['body_sha256']:
         raise ValueError('字数定向返修前正文已变化，请重新核对')
@@ -500,7 +512,7 @@ def prepare_execution(root, chapter, target='', scope='content', *, policy_runti
     instruction += ('\n【当前正文；仅供定位与查重，不得交付整章】\n' + body.decode('utf-8-sig')
                     + '\n【原始作者约束；本次只在局部片段内落实】\n' + author
                     + '\n【叙事视角】\n' + str(binding['narrative_pov'])
-                    + '\n'+book_rules.prompt(book_rules.chapter_view(root,chapter,book))
+                    + '\n'+book_rules.prompt(book_rules.chapter_view(root, chapter, book, include_chapter_instruction=False))
                     + '\n【已确认背景；计划不等于已发生或人物已知】\n' + focused_shared_context(shared))
     previous_attempt = safe_path(root, f'quality/length/{chapter}-last-attempt.json')
     if previous_attempt.is_file():
@@ -549,7 +561,7 @@ def confirm_execution(root, chapter, expected_sha, guard_path, guard_sha, accept
     if not file.is_file() or hashlib.sha256(file.read_bytes()).hexdigest() != guard_sha:
         raise ValueError('字数定向快照已变化，未执行旧底稿')
     guard = json.loads(file.read_text(encoding='utf-8'))
-    if guard.get('body_sha256') != expected_sha or guard.get('body_path') != f'story/{chapter}/chapter.md':
+    if guard.get('body_sha256') != expected_sha or guard.get('body_path') != work_body(root, chapter):
         raise ValueError('字数定向正文凭证不匹配')
     if 'target_policy' in guard and resolve_length(root, guard['target'], chapter=chapter, task_id='') != guard['target_policy']:
         raise ValueError('字数定向准备后作者篇幅要求已有变化，请重新发起返修')
@@ -947,7 +959,7 @@ def verify_focused_attempt(root, chapter, task, node):
     if not file.is_file() or hashlib.sha256(file.read_bytes()).hexdigest() != outputs['length_attempt_receipt_sha']:
         raise ValueError('片段任务尝试凭证已变化')
     receipt = json.loads(file.read_text(encoding='utf-8'))
-    body = safe_path(root, f'story/{chapter}/chapter.md')
+    body = safe_path(root, work_body(root, chapter))
     candidate = safe_path(root, receipt['candidate_path'])
     expected_body = receipt['body_sha256']
     continuity = (task.get('parameter_values') or {}).get('continuity_receipt')
@@ -956,7 +968,7 @@ def verify_focused_attempt(root, chapter, task, node):
         binding = json.loads(safe_path(root, continuity).read_text(encoding='utf-8'))
         if (finish.get('status') != 'completed' or finish.get('outputs', {}).get('continuity_receipt') != continuity
                 or binding['mode'] != 'focused' or binding['task'] != task.get('task_id')
-                or binding['source'] != f'story/{chapter}/chapter.md' or binding['before'] != expected_body):
+                or binding['source'] != work_body(root, chapter) or binding['before'] != expected_body):
             raise ValueError('篇幅返修的全文连贯性检查未绑定本次正文')
         expected_body = binding['after']
     if (receipt.get('task_id') != task.get('task_id') or receipt.get('chapter_number') != chapter

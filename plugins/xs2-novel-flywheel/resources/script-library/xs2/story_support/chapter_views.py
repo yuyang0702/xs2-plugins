@@ -195,6 +195,10 @@ def render(ctx, outline, adopted, *, planned=None):
     draft = adopted or outline
     sources = {row["source_id"]: row["content"] for row in ctx["sources"]}
     conflict = sources.get("meta/conflict_ledger.md", "")
+    items = ctx.get("items_before", [])
+    folded_query = query.casefold()
+    named_items = {row["id"] for row in items if any(
+        term.casefold() in folded_query for term in (row["id"], row["name"], *row["aliases"]))}
     texts = {}
     for role in _ROLE_LIMITS:
         world = world_view(ctx, query, role)
@@ -202,6 +206,8 @@ def render(ctx, outline, adopted, *, planned=None):
             ("本章写作计划", draft),
             ("相关人物的当前状态", active_characters(ctx, query, role)),
             ("世界状态与本章相关事实", world),
+            ("章首重要物品（沿用最近确认的状态）", items if role == "audit" else
+             _ranked(items, query, _ROLE_LIMITS[role]["ledger"], preserve_ids=named_items)),
             ("人物认知与前文证据", memory_view(ctx, query, role, facts=world["facts"])),
             ("本章相关伏笔与叙事债务", {
                 key: ledger_view(rows, query, role, chapter=ctx["chapter"])

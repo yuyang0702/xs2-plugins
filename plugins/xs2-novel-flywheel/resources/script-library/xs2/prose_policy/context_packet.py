@@ -6,6 +6,7 @@ import re
 import importlib.util
 from bisect import bisect_left, bisect_right
 from collections import Counter
+from difflib import SequenceMatcher
 from functools import lru_cache
 from pathlib import Path
 
@@ -170,6 +171,26 @@ def shared_prose(source,candidate):
     return {'format':SHARED_PROSE,'paragraphs':rows,'suffix':source['suffix']}
 
 
+def shared_line_parts(text, source, reference):
+    """Reference substantial verbatim line runs; keep all unmatched text in order."""
+    lines = text.splitlines(keepends=True)
+    original = source.splitlines(keepends=True)
+    parts = []
+    cursor = 0
+    for start, match, size in SequenceMatcher(None, original, lines).get_matching_blocks():
+        if not size or sum(map(len, lines[match:match + size])) < 256:
+            continue
+        if cursor < match:
+            parts.append(''.join(lines[cursor:match]))
+        parts.append({**reference, 'lines': [start + 1, start + size]})
+        cursor = match + size
+    if not parts:
+        return [text]
+    if cursor < len(lines):
+        parts.append(''.join(lines[cursor:]))
+    return parts
+
+
 def review_context_refs(data):
     parts=[data['confirmed_context']]
     sources=[(['source_body'],data['source_body'])]
@@ -194,7 +215,13 @@ def review_context_refs(data):
                 else:
                     replaced.append(part)
             parts=replaced
-    return parts[0] if len(parts)==1 else {'parts':parts}
+    if data.get('shared_context_lines'):
+        for path, raw in sources[1:]:
+            ref = {'ref': path, 'line_endings': 'lf'}
+            source = raw.replace('\r\n', '\n')
+            parts = [item for part in parts for item in
+                     (shared_line_parts(part, source, ref) if isinstance(part, str) else [part])]
+    return parts[0] if len(parts)==1 and isinstance(parts[0],str) else {'parts':parts}
 
 
 def restore_review_context(view):
@@ -211,7 +238,12 @@ def restore_review_context(view):
             value=value[key]
         if part['ref']==['source_body']:
             value=restore(value,view.get('candidate'))
-        parts.append(value.replace('\r\n','\n') if part.get('line_endings')=='lf' else value)
+        if part.get('line_endings')=='lf':
+            value = value.replace('\r\n','\n')
+        if 'lines' in part:
+            first, last = part['lines']
+            value = ''.join(value.splitlines(keepends=True)[first-1:last])
+        parts.append(value)
     return ''.join(parts)
 
 
@@ -316,6 +348,8 @@ def local(data,role):
         result['_model_view']['guidance']+=' candidate是完整候选，候选证据只用candidate.paragraphs的编号或原句。source_body按序提供原稿。same_as_candidate的两个编号之间（含首尾）的候选段落在原稿中逐字相同，保留before；单独列出的原稿段落使用自己的文字。confirmed_context若含parts，按顺序阅读；ref是本输入中的字段路径，line_endings为lf时只转换原有换行。'
     if review_version==COMPACT_REVIEW_VERSION:
         result['_model_view']['guidance']+=' 候选paragraphs是段号到原文的映射；按段号顺序阅读。段前空白取before_overrides对应值，否则取default_before；篇末空白为suffix。'
+    if result.pop('shared_context_lines', False) and (compact_review or compact_critic):
+        result['_model_view']['guidance']+=' ref 的 lines 是所引文本从 1 开始的首尾行号，含两端。'
     if compact_critic:
         result['_model_view']['guidance']+=' confirmed_context若含parts，按顺序阅读；ref是本输入中的字段路径，line_endings为lf时只转换原有换行。'
     dialogue_version = data.get('dialogue_check_version', 1)
@@ -364,6 +398,16 @@ def bind_composition_response(response, canonical):
     return result
 
 
+def composition_body_path(request):
+    """Resolve the manuscript from its frozen task manifest, including older receipts."""
+    if 'body_path' in request:
+        return request['body_path']
+    chapter = request.get('chapter', '0001')
+    task = request.get('task_id')
+    handoff = f'cache/chapter-handoff/{chapter}/{task}/chapter.md'
+    return handoff if handoff in (request.get('source_hashes') or {}) else f'story/{chapter}/chapter.md'
+
+
 def composition(data):
     """Full current prose/rules; stale versioned artifacts cannot guide planning.
 
@@ -376,7 +420,7 @@ def composition(data):
         result['request']=composition(data['request'])
     else:
         body=data.get('body','');result['body']=body
-        current=(data.get('source_hashes') or {}).get(f"story/{data.get('chapter','0001')}/chapter.md") or hashlib.sha256(body.encode()).hexdigest()
+        current=(data.get('source_hashes') or {}).get(composition_body_path(data)) or hashlib.sha256(body.encode()).hexdigest()
         for key,binding in (('reader_report','body_sha256'),('conflict','source_sha256')):
             value=data.get(key)
             if not isinstance(value,dict):continue
@@ -385,6 +429,7 @@ def composition(data):
                     'canonical_sha256':digest(value),'note':'旧版本诊断仅留本地；本轮依据完整当前正文、本书规则与作者要求重新规划，不把旧稿问题当作当前事实。'}
             elif key=='reader_report':result[key].pop('review_binding',None)
         result.pop('source_hashes',None)
+        result.pop('body_path',None)
     result['_model_view']={'protocol':'composition-view-v1','canonical_sha256':digest(data),'guidance':'body字符串是完整当前原文，不是摘要或节选；规则、作者要求和有效审稿判断完整保留。'}
     refs = _composition_refs(data)
     if refs:

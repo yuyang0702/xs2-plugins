@@ -156,6 +156,9 @@ def test_real_engine_with_actual_fragment_cli_invokes_one_pp_and_commits(tmp_pat
         node_type = 'agent'
         async def execute(self, ctx):
             calls.append(ctx.node_def.id)
+            if ctx.node_def.id in ('agent_continuity_review', 'agent_blind_reader', 'agent_context_reader'):
+                # Chapter-wide reviews have their own input contracts.
+                return NodeResult(status='completed')
             system = await resolve_placeholders(ctx.node_def.system_prompt_template, ctx.parameter_values, ctx.definition.variables, str(tmp_path))
             if ctx.node_def.id == 'agent_pp':
                 assert '片段' in system
@@ -205,8 +208,10 @@ def test_real_engine_with_actual_fragment_cli_invokes_one_pp_and_commits(tmp_pat
     async def run():
         return await engine._execute_plan_segment(definition=wf, task=task, execution_plan=wf.get_execution_plan(), disabled_ids=set(), shared_ws=tmp_path,
             parent_id='main', on_node_started=lambda state: None, needs_approval=False, run_record=WorkflowRunRecord(workflow_id=wf.workflow_id))
-    assert asyncio.run(run()) == 'completed'
-    assert calls == ['agent_pp', 'agent_fragment_review'] and 'script_polish_post' not in scripts
+    assert asyncio.run(run()) == 'completed', {key: s.error for key, s in task.node_states.items() if s.error}
+    assert calls[:-2] == ['agent_pp', 'agent_fragment_review', 'agent_continuity_review']
+    assert sorted(calls[-2:]) == ['agent_blind_reader', 'agent_context_reader']
+    assert 'script_polish_post' not in scripts
     assert 'script_focused_commit' in scripts
     proof = task.node_states['script_focused_commit']
     policy().verify_completion(tmp_path, state, 'polish', {'task_id': task.task_id, 'node_states': {'script_focused_commit': {'status': proof.status, 'outputs': proof.outputs}}})

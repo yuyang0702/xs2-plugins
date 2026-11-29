@@ -7,6 +7,9 @@ import re
 
 
 def logical_step(target):
+    if target == 'agent_nw':return 'scene-planning'
+    if target == 'agent_sw':return 'single-draft-writing'
+    if target == 'agent_continuity_writer':return 'continuity-writing'
     if target in ('agent_opening_lead','agent_opening_lead_review'):return 'opening-lead'
     if target.startswith('agent_composition_'):return 'composition'
     if target.startswith('agent_guard_'):return 'draft-review'

@@ -57,7 +57,8 @@ def branches(root, m, out, blind, context):
 def test_reader_v24_workflow_binds_small_phase_specific_schemas():
     raw = json.loads((PLUGIN / 'resources/workflows/reader-sim/definition.json').read_bytes())
     nodes = {node['id']: node for node in raw['nodes']}
-    assert raw['version'] == 24
+    assert raw['version'] == 25
+    assert 'agent_golden_three_reader' in nodes
     assert nodes['script_reader_review_prepare']['node_params']['script_argv'][-2:] == ['--protocol', '2']
     assert 'coverage' in nodes['agent_blind_reader']['node_params']['json_output_schema']['required']
     for node_id in ('agent_blind_reader', 'agent_context_reader', 'agent_reader'):

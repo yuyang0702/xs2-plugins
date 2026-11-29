@@ -454,6 +454,32 @@ def test_resume_does_not_charge_downstream_nodes_first_execution(tmp_path):
     assert module.status(tmp_path,state)['resumes']==1
 
 
+def test_resume_charges_one_recovery_when_later_validators_retry(tmp_path):
+    config=contract(tmp_path);config['run_limits']['max_stage_attempts']=2
+    support.write(tmp_path,'meta/serial_contract.json',config)
+    state={'values':{'chapter_number':'0001'}};module=run_control()
+    module.admit(tmp_path,state,'polish')
+    module.observe(tmp_path,state,'polish',{'task_id':'polish-task','run_id':'before','status':'failed',
+        'node_states':{'writer':{'attempt_count':1},'validator':{'attempt_count':1}}})
+    after={'task_id':'polish-task','run_id':'after','status':'completed',
+           'node_states':{'writer':{'attempt_count':2,'attempt_history':[{'attempt_number':2,'trigger':'manual_retry'}]},
+                          'validator':{'attempt_count':5,'attempt_history':[{'attempt_number':5,'trigger':'auto_retry'}]}}}
+    module.observe(tmp_path,state,'polish',after)
+    module.observe(tmp_path,state,'polish',after)
+    assert module.status(tmp_path,state)['resumes']==1
+
+
+def test_records_a_completed_recovery_at_dispatch_limit(tmp_path):
+    config=contract(tmp_path);config['run_limits']['max_stage_attempts']=1
+    support.write(tmp_path,'meta/serial_contract.json',config)
+    state={'values':{'chapter_number':'0001'}};module=run_control()
+    module.admit(tmp_path,state,'polish')
+    module.observe(tmp_path,state,'polish',{'task_id':'done','run_id':'a','status':'failed'})
+    module.observe(tmp_path,state,'polish',{'task_id':'done','run_id':'b','status':'completed'})
+    assert module.status(tmp_path,state)['resumes']==1
+    with pytest.raises(ValueError,match='预算'):module.admit(tmp_path,state,'polish')
+
+
 def test_rolling_schema_transport_error_has_bounded_operational_recovery():
     state={'values':{'chapter_number':'0002','planning_mode':'rolling'}}
     task={'task_id':'format-1','status':'failed','parameter_values':{'planning_mode':'rolling'},

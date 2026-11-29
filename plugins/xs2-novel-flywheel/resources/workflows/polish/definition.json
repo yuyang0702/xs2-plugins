@@ -1,7 +1,7 @@
 {
   "workflow_id": "polish",
   "name": "章节润色管线",
-  "version": 40,
+  "version": 41,
   "nodes": [
     {
       "id": "script_production_start",
@@ -29,7 +29,8 @@
           "--stage",
           "polish",
           "--chapter",
-          "{{chapter_number}}"
+          "{{chapter_number}}",
+          "--chapter-handoff"
         ],
         "timeout": 30
       }
@@ -97,7 +98,7 @@
         "script_source": "library",
         "script_type": "python",
         "script_name": "local_archive",
-        "script_args": "prepare --require story/{{chapter_number}}/chapter.md",
+        "script_args": "prepare --require {{handoff_body}}",
         "timeout": 30,
         "script_group": "nvl"
       },
@@ -513,7 +514,7 @@
         "script_source": "library",
         "script_type": "python",
         "script_name": "local_archive",
-        "script_args": "checkpoint --files story/{{chapter_number}}/chapter.md,{{revision_checkpoint_source}}",
+        "script_args": "checkpoint --files {{handoff_body}},{{revision_checkpoint_source}}",
         "timeout": 30,
         "script_group": "nvl"
       },
@@ -1820,7 +1821,7 @@
     },
     {
       "id": "script_production_finish",
-      "label": "核对执行凭据",
+      "label": "签发审核通过的本章正文",
       "node_type": "script",
       "agent_type": "default",
       "position": {
@@ -2488,7 +2489,7 @@
       "label": "合稿全文连贯性审稿",
       "node_type": "agent",
       "agent_type": "xs2-continuity-reviewer",
-      "first_message": "{{continuity_review_input}}",
+      "first_message": "{{continuity_review_input}}\n【返回格式：以下schema与程序验证器一致，只约束JSON结构，不规定小说风格】\n<OUTPUT_SCHEMA>\n{\n  \"type\": \"object\",\n  \"properties\": {\n    \"sha256\": {\n      \"type\": \"string\"\n    },\n    \"redundancy_checked\": {\n      \"type\": \"boolean\"\n    },\n    \"pair_checks\": {\n      \"type\": \"object\"\n    },\n    \"issues\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"object\"\n      }\n    }\n  },\n  \"required\": [\n    \"sha256\",\n    \"redundancy_checked\",\n    \"issues\"\n  ],\n  \"additionalProperties\": false\n}\n</OUTPUT_SCHEMA>\n仅输出该结构的JSON对象，不用Markdown围栏；说明放入指定文字字段，布尔字段只用true/false，数组字段即使只有一项也须用数组。",
       "var_bindings": {
         "continuity_review_input": {
           "var_key": "continuity_review_input",
@@ -2496,7 +2497,6 @@
         }
       },
       "node_params": {
-        "first_message_source_variable": "continuity_review_input",
         "json_output_schema": {
           "type": "object",
           "properties": {
@@ -2567,7 +2567,7 @@
       "label": "定点返修连贯性问题",
       "node_type": "agent",
       "agent_type": "xs2-continuity-writer",
-      "first_message": "{{continuity_writer_input}}",
+      "first_message": "{{continuity_writer_input}}\n【返回格式：以下schema与程序验证器一致，只约束JSON结构，不规定小说风格】\n<OUTPUT_SCHEMA>\n{\n  \"type\": \"object\",\n  \"properties\": {\n    \"sha256\": {\n      \"type\": \"string\"\n    },\n    \"edits\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"object\"\n      }\n    }\n  },\n  \"required\": [\n    \"sha256\",\n    \"edits\"\n  ],\n  \"additionalProperties\": false\n}\n</OUTPUT_SCHEMA>\n仅输出该结构的JSON对象，不用Markdown围栏；说明放入指定文字字段，布尔字段只用true/false，数组字段即使只有一项也须用数组。",
       "var_bindings": {
         "continuity_writer_input": {
           "var_key": "continuity_writer_input",
@@ -2575,7 +2575,6 @@
         }
       },
       "node_params": {
-        "first_message_source_variable": "continuity_writer_input",
         "json_output_schema": {
           "type": "object",
           "properties": {
@@ -2638,7 +2637,7 @@
       "label": "返修后重新通读全文",
       "node_type": "agent",
       "agent_type": "xs2-continuity-reviewer",
-      "first_message": "{{continuity_verify_input}}",
+      "first_message": "{{continuity_verify_input}}\n【返回格式：以下schema与程序验证器一致，只约束JSON结构，不规定小说风格】\n<OUTPUT_SCHEMA>\n{\n  \"type\": \"object\",\n  \"properties\": {\n    \"sha256\": {\n      \"type\": \"string\"\n    },\n    \"redundancy_checked\": {\n      \"type\": \"boolean\"\n    },\n    \"pair_checks\": {\n      \"type\": \"object\"\n    },\n    \"issues\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"object\"\n      }\n    }\n  },\n  \"required\": [\n    \"sha256\",\n    \"redundancy_checked\",\n    \"issues\"\n  ],\n  \"additionalProperties\": false\n}\n</OUTPUT_SCHEMA>\n仅输出该结构的JSON对象，不用Markdown围栏；说明放入指定文字字段，布尔字段只用true/false，数组字段即使只有一项也须用数组。",
       "var_bindings": {
         "continuity_verify_input": {
           "var_key": "continuity_verify_input",
@@ -2646,7 +2645,6 @@
         }
       },
       "node_params": {
-        "first_message_source_variable": "continuity_verify_input",
         "json_output_schema": {
           "type": "object",
           "properties": {
@@ -2728,7 +2726,8 @@
         "x": 1470,
         "y": 1790
       },
-      "auto_flow": true
+      "auto_flow": true,
+      "enable_reject_upstream": true
     },
     {
       "id": "script_continuity_finish",
@@ -2848,14 +2847,1934 @@
         "y": 2290
       },
       "auto_flow": true
+    },
+    {
+      "id": "agent_reader",
+      "label": "定点事实复核",
+      "node_type": "agent",
+      "agent_type": "xs2-reader-sim",
+      "system_prompt_template": "{{prose_policy_prompt}}",
+      "first_message": "本轮只复核 fact-conflicts 所列的已定位事实或因果冲突。先对照当事人看见或知道的事实、正文原句与冻结的书内依据，区分亲见、转述和推断。程序已保留独立的两份结果。\n只有原文能明确推翻某个盲读事实问题时才在 blind_resolutions 写该 issue_id，说明推翻理由，并引用争议句和另一处正文反证。相同原句出现多次时用段号或 text 与 occurrence 定位。没有反证或仍存疑时返回空数组。无需复审整章、重写其他发现或重新授予改稿权限。\n【需要复核的事实冲突】\n{{reader_fact_conflicts}}\n【无损输入视图】\n{{reader_blind_model}}\n【本书世界与文风】\n{{book_contract_file}}\n【共同背景资料】\n{{story_audit_context}}\n【作者范围】\n{{reader_revision_context}}\n{{reader_context_feedback}}\n【返回格式：以下schema与程序验证器一致，只约束JSON结构，不规定小说风格】\n<OUTPUT_SCHEMA>\n{\n  \"type\": \"object\",\n  \"properties\": {\n    \"blind_resolutions\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"object\",\n        \"required\": [\n          \"issue_id\",\n          \"reason\",\n          \"excerpts\"\n        ],\n        \"properties\": {\n          \"issue_id\": {\n            \"type\": \"string\",\n            \"minLength\": 1\n          },\n          \"reason\": {\n            \"type\": \"string\",\n            \"minLength\": 1\n          },\n          \"excerpts\": {\n            \"type\": \"array\",\n            \"minItems\": 2,\n            \"items\": {\n              \"anyOf\": [\n                {\n                  \"type\": \"string\",\n                  \"minLength\": 1\n                },\n                {\n                  \"type\": \"object\",\n                  \"properties\": {\n                    \"ref_id\": {\n                      \"type\": \"string\"\n                    }\n                  },\n                  \"required\": [\n                    \"ref_id\"\n                  ],\n                  \"additionalProperties\": false\n                },\n                {\n                  \"type\": \"object\",\n                  \"properties\": {\n                    \"start_ref\": {\n                      \"type\": \"string\"\n                    },\n                    \"end_ref\": {\n                      \"type\": \"string\"\n                    }\n                  },\n                  \"required\": [\n                    \"start_ref\",\n                    \"end_ref\"\n                  ],\n                  \"additionalProperties\": false\n                },\n                {\n                  \"type\": \"object\",\n                  \"properties\": {\n                    \"text\": {\n                      \"type\": \"string\",\n                      \"minLength\": 1\n                    },\n                    \"occurrence\": {\n                      \"type\": \"integer\",\n                      \"minimum\": 1\n                    }\n                  },\n                  \"required\": [\n                    \"text\",\n                    \"occurrence\"\n                  ],\n                  \"additionalProperties\": false\n                }\n              ]\n            }\n          }\n        }\n      }\n    }\n  },\n  \"required\": [\n    \"blind_resolutions\"\n  ],\n  \"additionalProperties\": false\n}\n</OUTPUT_SCHEMA>\n仅输出该结构的JSON对象，不用Markdown围栏；说明放入指定文字字段，布尔字段只用true/false，数组字段即使只有一项也须用数组。",
+      "position": {
+        "x": 320,
+        "y": 180
+      },
+      "var_bindings": {
+        "length_context_file": {
+          "var_key": "length_context_file",
+          "mode": "reference"
+        },
+        "reader_context_feedback": {
+          "var_key": "reader_context_feedback"
+        },
+        "reader_fact_conflicts": {
+          "var_key": "reader_fact_conflicts"
+        }
+      },
+      "node_params": {
+        "output_selection": "completion_tool_message",
+        "json_repair_policy": "validate_only",
+        "json_output_schema": {
+          "type": "object",
+          "properties": {
+            "blind_resolutions": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "issue_id",
+                  "reason",
+                  "excerpts"
+                ],
+                "properties": {
+                  "issue_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "excerpts": {
+                    "type": "array",
+                    "minItems": 2,
+                    "items": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "ref_id": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "ref_id"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "start_ref": {
+                              "type": "string"
+                            },
+                            "end_ref": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "start_ref",
+                            "end_ref"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "text": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "occurrence": {
+                              "type": "integer",
+                              "minimum": 1
+                            }
+                          },
+                          "required": [
+                            "text",
+                            "occurrence"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "required": [
+            "blind_resolutions"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "auto_flow": true,
+      "enable_complete_node_task": false,
+      "output_variable": "",
+      "enable_reject_upstream": false,
+      "max_reject_count": 2,
+      "save_output_to_file": true,
+      "output_file_path": "{{reader_context_report_path}}",
+      "sub_workflow_params": {},
+      "auto_retry_count": 2,
+      "auto_retry_interval_seconds": 5,
+      "fail_auto_skip": false,
+      "require_non_empty_output": true
+    },
+    {
+      "id": "script_reader_review_prepare",
+      "label": "冻结独立初审正文",
+      "node_type": "script",
+      "agent_type": "default",
+      "system_prompt_template": "",
+      "first_message": "",
+      "position": {
+        "x": 80,
+        "y": 100
+      },
+      "var_bindings": {},
+      "node_params": {
+        "script_source": "library",
+        "script_type": "python",
+        "script_group": "xs2",
+        "script_name": "reader_review",
+        "script_argv": [
+          "prepare",
+          "--chapter",
+          "{{chapter_number}}",
+          "--parallel",
+          "--protocol",
+          "2"
+        ],
+        "timeout": 30
+      },
+      "auto_flow": false,
+      "enable_complete_node_task": true,
+      "output_variable": "",
+      "enable_reject_upstream": false,
+      "max_reject_count": 3,
+      "save_output_to_file": false,
+      "output_file_path": "",
+      "sub_workflow_params": {},
+      "fail_auto_skip": false
+    },
+    {
+      "id": "agent_blind_reader",
+      "label": "独立整篇初审",
+      "node_type": "agent",
+      "agent_type": "xs2-blind-reader",
+      "system_prompt_template": "",
+      "first_message": "本轮是独立盲读。通读全文，再仔细看首次有实质往来的互动，从交锋开场一直读到话题、目标或交谈对象改变。不要从后半段挑个例子代替首轮。coverage.first_exchange 列出实际检查的全部段号，包含其间的动作、停顿和沉默。全文确实没有这类互动时才填空数组。\n【接话与当场说话条件】对照每个有意义的分句，听话人刚知道什么、当时在做什么，这句话对他的下一步有什么用。把说话人的实际意图与已经明说的信息和刚发生的行动对照。能让对方行动的实用指令、确认、有效反问、施压、犹豫或沉默都有实际作用。已有解释之后再看相邻分句在当场是否另有作用，不能为追求简短而删除有用话语。\n精读影响最大的转折或决定，coverage.key_turn 填实际看过的段号，交代行动者当时所得的信息、可选行为和实际后果。没有这类决定时可给空数组。new_passage_refs 有内容时核对新增段落如何承接紧邻的上下文，coverage.additions 只列实际核对的新增段号。coverage 用段号即可。不要为通过项反复抄原句。\nissues 只列有明确阅读影响的问题。表达意见不触发自动返工。确有可单独处理的阅读损害时标 actionability 为 targeted，scene_focus.quote 给准确句或分句，excerpts 同时给目标和支持判断的相邻原文。若是对白，scene_focus.addressee 说明实际听话对象，不清楚时如实写。表达偏好或可有不同选择时标 advisory，允许省略这个标记。保留有用指令、回答和观察。保持本书的叙述方式、有意复沓、安静场景和选择性的解释。\n事实和因果的中高优先级只用于正文能证明的矛盾。contradiction.claim 和 against 分别标出实际冲突的两处具体原文，核对谁说的、是否可信、人物何时亲见或得知。转述、看似矛盾但可有合理解释、缺乏反证的阅读疑问可保留为存疑；不要猜测身份、补造事实或强行定错。没有实质问题时 issues 为空数组。\n【无损输入视图】manuscript.paragraphs 按正文顺序提供全文。依据可用实际段号或连续原句。reading_checks 可省略，只在可见的公开阅读目标有具体反馈时使用。\n{{reader_blind_model}}\n{{reader_blind_feedback}}\n【返回格式：以下schema与程序验证器一致，只约束JSON结构，不规定小说风格】\n<OUTPUT_SCHEMA>\n{\n  \"type\": \"object\",\n  \"properties\": {\n    \"summary\": {\n      \"type\": \"string\",\n      \"minLength\": 1\n    },\n    \"decisions\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"object\",\n        \"required\": [\n          \"id\",\n          \"actor\",\n          \"choice\",\n          \"known_before\",\n          \"leverage\",\n          \"alternatives\",\n          \"consequence\",\n          \"assessment\",\n          \"excerpts\",\n          \"causal_evidence\"\n        ],\n        \"properties\": {\n          \"id\": {\n            \"type\": \"string\",\n            \"minLength\": 1\n          },\n          \"actor\": {\n            \"type\": \"string\",\n            \"minLength\": 1\n          },\n          \"choice\": {\n            \"type\": \"string\",\n            \"minLength\": 1\n          },\n          \"known_before\": {\n            \"type\": \"string\",\n            \"minLength\": 1\n          },\n          \"leverage\": {\n            \"type\": \"string\",\n            \"minLength\": 1\n          },\n          \"alternatives\": {\n            \"anyOf\": [\n              {\n                \"type\": \"string\",\n                \"minLength\": 1\n              },\n              {\n                \"type\": \"array\",\n                \"minItems\": 1,\n                \"items\": {\n                  \"type\": \"string\",\n                  \"minLength\": 1\n                }\n              }\n            ]\n          },\n          \"consequence\": {\n            \"type\": \"string\",\n            \"minLength\": 1\n          },\n          \"assessment\": {\n            \"enum\": [\n              \"supported\",\n              \"gap\",\n              \"uncertain\"\n            ]\n          },\n          \"excerpts\": {\n            \"type\": \"array\",\n            \"minItems\": 1,\n            \"items\": {\n              \"anyOf\": [\n                {\n                  \"type\": \"string\",\n                  \"minLength\": 1\n                },\n                {\n                  \"type\": \"object\",\n                  \"properties\": {\n                    \"ref_id\": {\n                      \"type\": \"string\"\n                    }\n                  },\n                  \"required\": [\n                    \"ref_id\"\n                  ],\n                  \"additionalProperties\": false\n                },\n                {\n                  \"type\": \"object\",\n                  \"properties\": {\n                    \"start_ref\": {\n                      \"type\": \"string\"\n                    },\n                    \"end_ref\": {\n                      \"type\": \"string\"\n                    }\n                  },\n                  \"required\": [\n                    \"start_ref\",\n                    \"end_ref\"\n                  ],\n                  \"additionalProperties\": false\n                }\n              ]\n            }\n          },\n          \"causal_evidence\": {\n            \"type\": \"object\",\n            \"properties\": {\n              \"order\": {\n                \"enum\": [\n                  \"continuous\",\n                  \"nonlinear\",\n                  \"missing\"\n                ]\n              },\n              \"knowledge\": {\n                \"anyOf\": [\n                  {\n                    \"type\": \"null\"\n                  },\n                  {\n                    \"type\": \"object\",\n                    \"properties\": {\n                      \"ref_id\": {\n                        \"type\": \"string\"\n                      }\n                    },\n                    \"required\": [\n                      \"ref_id\"\n                    ],\n                    \"additionalProperties\": false\n                  },\n                  {\n                    \"type\": \"object\",\n                    \"properties\": {\n                      \"text\": {\n                        \"type\": \"string\",\n                        \"minLength\": 1\n                      },\n                      \"occurrence\": {\n                        \"type\": \"integer\",\n                        \"minimum\": 1\n                      }\n                    },\n                    \"required\": [\n                      \"text\",\n                      \"occurrence\"\n                    ],\n                    \"additionalProperties\": false\n                  }\n                ]\n              },\n              \"reaction\": {\n                \"anyOf\": [\n                  {\n                    \"type\": \"object\",\n                    \"properties\": {\n                      \"ref_id\": {\n                        \"type\": \"string\"\n                      }\n                    },\n                    \"required\": [\n                      \"ref_id\"\n                    ],\n                    \"additionalProperties\": false\n                  },\n                  {\n                    \"type\": \"object\",\n                    \"properties\": {\n                      \"text\": {\n                        \"type\": \"string\",\n                        \"minLength\": 1\n                      },\n                      \"occurrence\": {\n                        \"type\": \"integer\",\n                        \"minimum\": 1\n                      }\n                    },\n                    \"required\": [\n                      \"text\",\n                      \"occurrence\"\n                    ],\n                    \"additionalProperties\": false\n                  }\n                ]\n              },\n              \"reason\": {\n                \"type\": \"string\"\n              }\n            },\n            \"required\": [\n              \"order\",\n              \"knowledge\",\n              \"reaction\"\n            ],\n            \"additionalProperties\": false\n          }\n        }\n      }\n    },\n    \"issues\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"object\",\n        \"required\": [\n          \"id\",\n          \"kind\",\n          \"location\",\n          \"priority\",\n          \"excerpts\",\n          \"impact\",\n          \"goal\"\n        ],\n        \"properties\": {\n          \"id\": {\n            \"type\": \"string\",\n            \"minLength\": 1\n          },\n          \"location\": {\n            \"type\": \"string\",\n            \"minLength\": 1\n          },\n          \"impact\": {\n            \"type\": \"string\",\n            \"minLength\": 1\n          },\n          \"goal\": {\n            \"type\": \"string\",\n            \"minLength\": 1\n          },\n          \"decision_id\": {\n            \"type\": \"string\",\n            \"minLength\": 1\n          },\n          \"kind\": {\n            \"enum\": [\n              \"fact\",\n              \"expression\",\n              \"causality\"\n            ]\n          },\n          \"priority\": {\n            \"enum\": [\n              \"low\",\n              \"medium\",\n              \"high\"\n            ]\n          },\n          \"excerpts\": {\n            \"type\": \"array\",\n            \"minItems\": 1,\n            \"items\": {\n              \"anyOf\": [\n                {\n                  \"type\": \"string\",\n                  \"minLength\": 1\n                },\n                {\n                  \"type\": \"object\",\n                  \"properties\": {\n                    \"ref_id\": {\n                      \"type\": \"string\"\n                    }\n                  },\n                  \"required\": [\n                    \"ref_id\"\n                  ],\n                  \"additionalProperties\": false\n                },\n                {\n                  \"type\": \"object\",\n                  \"properties\": {\n                    \"start_ref\": {\n                      \"type\": \"string\"\n                    },\n                    \"end_ref\": {\n                      \"type\": \"string\"\n                    }\n                  },\n                  \"required\": [\n                    \"start_ref\",\n                    \"end_ref\"\n                  ],\n                  \"additionalProperties\": false\n                }\n              ]\n            }\n          },\n          \"scene_focus\": {\n            \"type\": \"object\",\n            \"properties\": {\n              \"quote\": {\n                \"type\": \"string\",\n                \"minLength\": 1\n              },\n              \"occurrence\": {\n                \"type\": \"integer\",\n                \"minimum\": 1\n              },\n              \"preserve\": {\n                \"type\": \"array\",\n                \"items\": {\n                  \"type\": \"string\",\n                  \"minLength\": 1\n                }\n              },\n              \"addressee\": {\n                \"type\": \"string\",\n                \"minLength\": 1\n              }\n            },\n            \"required\": [\n              \"quote\"\n            ],\n            \"additionalProperties\": false\n          },\n          \"contradiction\": {\n            \"type\": \"object\",\n            \"properties\": {\n              \"claim\": {\n                \"anyOf\": [\n                  {\n                    \"type\": \"string\",\n                    \"minLength\": 1\n                  },\n                  {\n                    \"type\": \"object\",\n                    \"properties\": {\n                      \"ref_id\": {\n                        \"type\": \"string\"\n                      }\n                    },\n                    \"required\": [\n                      \"ref_id\"\n                    ],\n                    \"additionalProperties\": false\n                  },\n                  {\n                    \"type\": \"object\",\n                    \"properties\": {\n                      \"start_ref\": {\n                        \"type\": \"string\"\n                      },\n                      \"end_ref\": {\n                        \"type\": \"string\"\n                      }\n                    },\n                    \"required\": [\n                      \"start_ref\",\n                      \"end_ref\"\n                    ],\n                    \"additionalProperties\": false\n                  },\n                  {\n                    \"type\": \"object\",\n                    \"properties\": {\n                      \"text\": {\n                        \"type\": \"string\",\n                        \"minLength\": 1\n                      },\n                      \"occurrence\": {\n                        \"type\": \"integer\",\n                        \"minimum\": 1\n                      }\n                    },\n                    \"required\": [\n                      \"text\",\n                      \"occurrence\"\n                    ],\n                    \"additionalProperties\": false\n                  }\n                ]\n              },\n              \"against\": {\n                \"anyOf\": [\n                  {\n                    \"type\": \"string\",\n                    \"minLength\": 1\n                  },\n                  {\n                    \"type\": \"object\",\n                    \"properties\": {\n                      \"ref_id\": {\n                        \"type\": \"string\"\n                      }\n                    },\n                    \"required\": [\n                      \"ref_id\"\n                    ],\n                    \"additionalProperties\": false\n                  },\n                  {\n                    \"type\": \"object\",\n                    \"properties\": {\n                      \"start_ref\": {\n                        \"type\": \"string\"\n                      },\n                      \"end_ref\": {\n                        \"type\": \"string\"\n                      }\n                    },\n                    \"required\": [\n                      \"start_ref\",\n                      \"end_ref\"\n                    ],\n                    \"additionalProperties\": false\n                  },\n                  {\n                    \"type\": \"object\",\n                    \"properties\": {\n                      \"text\": {\n                        \"type\": \"string\",\n                        \"minLength\": 1\n                      },\n                      \"occurrence\": {\n                        \"type\": \"integer\",\n                        \"minimum\": 1\n                      }\n                    },\n                    \"required\": [\n                      \"text\",\n                      \"occurrence\"\n                    ],\n                    \"additionalProperties\": false\n                  }\n                ]\n              }\n            },\n            \"required\": [\n              \"claim\",\n              \"against\"\n            ],\n            \"additionalProperties\": false\n          },\n          \"actionability\": {\n            \"enum\": [\n              \"targeted\",\n              \"advisory\"\n            ]\n          }\n        },\n        \"if\": {\n          \"required\": [\n            \"actionability\"\n          ],\n          \"properties\": {\n            \"actionability\": {\n              \"const\": \"targeted\"\n            }\n          }\n        },\n        \"then\": {\n          \"required\": [\n            \"scene_focus\"\n          ],\n          \"properties\": {\n            \"kind\": {\n              \"const\": \"expression\"\n            }\n          }\n        }\n      }\n    },\n    \"reading_checks\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"object\",\n        \"required\": [\n          \"goal_id\",\n          \"status\",\n          \"priority\",\n          \"excerpts\",\n          \"reason\",\n          \"style_basis\"\n        ],\n        \"properties\": {\n          \"goal_id\": {\n            \"type\": \"string\",\n            \"minLength\": 1\n          },\n          \"status\": {\n            \"enum\": [\n              \"pass\",\n              \"revise\",\n              \"not_applicable\"\n            ]\n          },\n          \"priority\": {\n            \"enum\": [\n              \"low\",\n              \"medium\",\n              \"high\"\n            ]\n          },\n          \"excerpts\": {\n            \"type\": \"array\",\n            \"items\": {\n              \"anyOf\": [\n                {\n                  \"type\": \"string\",\n                  \"minLength\": 1\n                },\n                {\n                  \"type\": \"object\",\n                  \"properties\": {\n                    \"ref_id\": {\n                      \"type\": \"string\"\n                    }\n                  },\n                  \"required\": [\n                    \"ref_id\"\n                  ],\n                  \"additionalProperties\": false\n                },\n                {\n                  \"type\": \"object\",\n                  \"properties\": {\n                    \"start_ref\": {\n                      \"type\": \"string\"\n                    },\n                    \"end_ref\": {\n                      \"type\": \"string\"\n                    }\n                  },\n                  \"required\": [\n                    \"start_ref\",\n                    \"end_ref\"\n                  ],\n                  \"additionalProperties\": false\n                }\n              ]\n            }\n          },\n          \"reason\": {\n            \"type\": \"string\",\n            \"minLength\": 1\n          },\n          \"style_basis\": {\n            \"type\": \"string\",\n            \"minLength\": 1\n          }\n        },\n        \"additionalProperties\": false\n      }\n    },\n    \"coverage\": {\n      \"type\": \"object\",\n      \"properties\": {\n        \"first_exchange\": {\n          \"type\": \"array\",\n          \"items\": {\n            \"type\": \"string\",\n            \"pattern\": \"^p[0-9]{4,}$\"\n          },\n          \"uniqueItems\": true\n        },\n        \"key_turn\": {\n          \"type\": \"array\",\n          \"items\": {\n            \"type\": \"string\",\n            \"pattern\": \"^p[0-9]{4,}$\"\n          },\n          \"uniqueItems\": true\n        },\n        \"additions\": {\n          \"type\": \"array\",\n          \"items\": {\n            \"type\": \"string\",\n            \"pattern\": \"^p[0-9]{4,}$\"\n          },\n          \"uniqueItems\": true\n        }\n      },\n      \"required\": [\n        \"first_exchange\",\n        \"key_turn\"\n      ],\n      \"additionalProperties\": false\n    }\n  },\n  \"required\": [\n    \"summary\",\n    \"issues\",\n    \"decisions\",\n    \"coverage\"\n  ],\n  \"additionalProperties\": false\n}\n</OUTPUT_SCHEMA>\n仅输出该结构的JSON对象，不用Markdown围栏；说明放入指定文字字段，布尔字段只用true/false，数组字段即使只有一项也须用数组。",
+      "position": {
+        "x": 160,
+        "y": 100
+      },
+      "var_bindings": {
+        "reader_blind_feedback": {
+          "var_key": "reader_blind_feedback"
+        }
+      },
+      "node_params": {
+        "output_selection": "completion_tool_message",
+        "json_repair_policy": "validate_only",
+        "json_output_schema": {
+          "type": "object",
+          "properties": {
+            "summary": {
+              "type": "string",
+              "minLength": 1
+            },
+            "decisions": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "actor",
+                  "choice",
+                  "known_before",
+                  "leverage",
+                  "alternatives",
+                  "consequence",
+                  "assessment",
+                  "excerpts",
+                  "causal_evidence"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "actor": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "choice": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "known_before": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "leverage": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "alternatives": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      }
+                    ]
+                  },
+                  "consequence": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "assessment": {
+                    "enum": [
+                      "supported",
+                      "gap",
+                      "uncertain"
+                    ]
+                  },
+                  "excerpts": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "ref_id": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "ref_id"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "start_ref": {
+                              "type": "string"
+                            },
+                            "end_ref": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "start_ref",
+                            "end_ref"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
+                  },
+                  "causal_evidence": {
+                    "type": "object",
+                    "properties": {
+                      "order": {
+                        "enum": [
+                          "continuous",
+                          "nonlinear",
+                          "missing"
+                        ]
+                      },
+                      "knowledge": {
+                        "anyOf": [
+                          {
+                            "type": "null"
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "ref_id": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "ref_id"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "text": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "occurrence": {
+                                "type": "integer",
+                                "minimum": 1
+                              }
+                            },
+                            "required": [
+                              "text",
+                              "occurrence"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      "reaction": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "ref_id": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "ref_id"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "text": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "occurrence": {
+                                "type": "integer",
+                                "minimum": 1
+                              }
+                            },
+                            "required": [
+                              "text",
+                              "occurrence"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      "reason": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "order",
+                      "knowledge",
+                      "reaction"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            },
+            "issues": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "kind",
+                  "location",
+                  "priority",
+                  "excerpts",
+                  "impact",
+                  "goal"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "location": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "impact": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "goal": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "decision_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "kind": {
+                    "enum": [
+                      "fact",
+                      "expression",
+                      "causality"
+                    ]
+                  },
+                  "priority": {
+                    "enum": [
+                      "low",
+                      "medium",
+                      "high"
+                    ]
+                  },
+                  "excerpts": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "ref_id": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "ref_id"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "start_ref": {
+                              "type": "string"
+                            },
+                            "end_ref": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "start_ref",
+                            "end_ref"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
+                  },
+                  "scene_focus": {
+                    "type": "object",
+                    "properties": {
+                      "quote": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "occurrence": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "preserve": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "addressee": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "quote"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "contradiction": {
+                    "type": "object",
+                    "properties": {
+                      "claim": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "ref_id": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "ref_id"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "start_ref": {
+                                "type": "string"
+                              },
+                              "end_ref": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "start_ref",
+                              "end_ref"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "text": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "occurrence": {
+                                "type": "integer",
+                                "minimum": 1
+                              }
+                            },
+                            "required": [
+                              "text",
+                              "occurrence"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      "against": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "ref_id": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "ref_id"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "start_ref": {
+                                "type": "string"
+                              },
+                              "end_ref": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "start_ref",
+                              "end_ref"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "text": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "occurrence": {
+                                "type": "integer",
+                                "minimum": 1
+                              }
+                            },
+                            "required": [
+                              "text",
+                              "occurrence"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "claim",
+                      "against"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "actionability": {
+                    "enum": [
+                      "targeted",
+                      "advisory"
+                    ]
+                  }
+                },
+                "if": {
+                  "required": [
+                    "actionability"
+                  ],
+                  "properties": {
+                    "actionability": {
+                      "const": "targeted"
+                    }
+                  }
+                },
+                "then": {
+                  "required": [
+                    "scene_focus"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "const": "expression"
+                    }
+                  }
+                }
+              }
+            },
+            "reading_checks": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "goal_id",
+                  "status",
+                  "priority",
+                  "excerpts",
+                  "reason",
+                  "style_basis"
+                ],
+                "properties": {
+                  "goal_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "status": {
+                    "enum": [
+                      "pass",
+                      "revise",
+                      "not_applicable"
+                    ]
+                  },
+                  "priority": {
+                    "enum": [
+                      "low",
+                      "medium",
+                      "high"
+                    ]
+                  },
+                  "excerpts": {
+                    "type": "array",
+                    "items": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "ref_id": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "ref_id"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "start_ref": {
+                              "type": "string"
+                            },
+                            "end_ref": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "start_ref",
+                            "end_ref"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "style_basis": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "coverage": {
+              "type": "object",
+              "properties": {
+                "first_exchange": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^p[0-9]{4,}$"
+                  },
+                  "uniqueItems": true
+                },
+                "key_turn": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^p[0-9]{4,}$"
+                  },
+                  "uniqueItems": true
+                },
+                "additions": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^p[0-9]{4,}$"
+                  },
+                  "uniqueItems": true
+                }
+              },
+              "required": [
+                "first_exchange",
+                "key_turn"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "summary",
+            "issues",
+            "decisions",
+            "coverage"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "auto_flow": true,
+      "enable_complete_node_task": false,
+      "output_variable": "",
+      "enable_reject_upstream": false,
+      "max_reject_count": 2,
+      "save_output_to_file": true,
+      "output_file_path": "{{reader_blind_raw_path}}",
+      "sub_workflow_params": {},
+      "auto_retry_count": 2,
+      "auto_retry_interval_seconds": 5,
+      "fail_auto_skip": false,
+      "require_non_empty_output": true
+    },
+    {
+      "id": "script_reader_blind_commit",
+      "label": "核对初审原文与因果证据",
+      "node_type": "script",
+      "agent_type": "default",
+      "system_prompt_template": "",
+      "first_message": "",
+      "position": {
+        "x": 80,
+        "y": 100
+      },
+      "var_bindings": {},
+      "node_params": {
+        "script_source": "library",
+        "script_type": "python",
+        "script_group": "xs2",
+        "script_name": "reader_review",
+        "script_argv": [
+          "commit-blind",
+          "--binding",
+          "{{reader_review_binding}}",
+          "--binding-sha",
+          "{{reader_review_binding_sha}}"
+        ],
+        "timeout": 30
+      },
+      "auto_flow": false,
+      "enable_complete_node_task": true,
+      "output_variable": "",
+      "enable_reject_upstream": true,
+      "max_reject_count": 3,
+      "save_output_to_file": false,
+      "output_file_path": "",
+      "sub_workflow_params": {},
+      "fail_auto_skip": false
+    },
+    {
+      "id": "script_reader_merge",
+      "label": "合并整篇质量与本次修改范围",
+      "node_type": "script",
+      "agent_type": "default",
+      "system_prompt_template": "",
+      "first_message": "",
+      "position": {
+        "x": 80,
+        "y": 100
+      },
+      "var_bindings": {},
+      "node_params": {
+        "script_source": "library",
+        "script_type": "python",
+        "script_group": "xs2",
+        "script_name": "reader_review",
+        "script_argv": [
+          "commit",
+          "--binding",
+          "{{reader_review_binding}}",
+          "--binding-sha",
+          "{{reader_review_binding_sha}}",
+          "--blind-sha",
+          "{{reader_blind_report_sha}}",
+          "--context-sha",
+          "{{reader_preflight_sha}}"
+        ],
+        "timeout": 30
+      },
+      "auto_flow": false,
+      "enable_complete_node_task": true,
+      "output_variable": "",
+      "enable_reject_upstream": true,
+      "max_reject_count": 3,
+      "save_output_to_file": false,
+      "output_file_path": "",
+      "sub_workflow_params": {},
+      "fail_auto_skip": false
+    },
+    {
+      "id": "agent_context_reader",
+      "label": "独立事实与权限审稿",
+      "node_type": "agent",
+      "agent_type": "xs2-reader-sim",
+      "system_prompt_template": "{{prose_policy_prompt}}",
+      "first_message": "本轮与独立盲读并行。只核验当前正文与已确认的世界规则、人物权限及前文事实有没有实际矛盾，并判断真实作者本轮允许改动的范围。可对照历史因果和认知顺序。把规划、人物转述、旧建议和已发生的事实区分开。\nissues 每条用自己独立的 context- 编号，claim 引当前正文中的一句确切主张，source_path 使用 fact-sources 中实际存在的键，source_quote 引该来源内逐字依据。确认无矛盾时 issues 为空数组。fact_support 可省略。仅当书内一条可证规则明确支持一处看起来可能有冲突的正文陈述时，给出该具体 claim 和来源，不列普通通过项。不重复盲读的表达审稿。\nrevision_scope 依据真实的 author_feedback 和 human_intent。只为实际列出的问题填写适用的 assessments，沿用同一个 id。若确有局部范围限制用 restricted，权限模糊用 unclear；自动建议和旧判断不能限定作者许可。\n【无损输入视图】\n{{reader_blind_model}}\n【冻结的可核对事实来源】\n{{reader_fact_sources}}\n【本书世界与文风】\n{{book_contract_file}}\n【共同背景资料】\n{{story_audit_context}}\n【作者范围与自动建议】\n{{reader_revision_context}}\n{{reader_preflight_feedback}}\n【返回格式：以下schema与程序验证器一致，只约束JSON结构，不规定小说风格】\n<OUTPUT_SCHEMA>\n{\n  \"type\": \"object\",\n  \"properties\": {\n    \"summary\": {\n      \"type\": \"string\",\n      \"minLength\": 1\n    },\n    \"issues\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"object\",\n        \"properties\": {\n          \"id\": {\n            \"type\": \"string\",\n            \"pattern\": \"^context-[A-Za-z0-9_-]+$\"\n          },\n          \"location\": {\n            \"type\": \"string\",\n            \"minLength\": 1\n          },\n          \"impact\": {\n            \"type\": \"string\",\n            \"minLength\": 1\n          },\n          \"goal\": {\n            \"type\": \"string\",\n            \"minLength\": 1\n          },\n          \"priority\": {\n            \"type\": \"string\",\n            \"enum\": [\n              \"high\",\n              \"medium\",\n              \"low\"\n            ]\n          },\n          \"claim\": {\n            \"anyOf\": [\n              {\n                \"type\": \"string\",\n                \"minLength\": 1\n              },\n              {\n                \"type\": \"object\",\n                \"properties\": {\n                  \"ref_id\": {\n                    \"type\": \"string\"\n                  }\n                },\n                \"required\": [\n                  \"ref_id\"\n                ],\n                \"additionalProperties\": false\n              },\n              {\n                \"type\": \"object\",\n                \"properties\": {\n                  \"start_ref\": {\n                    \"type\": \"string\"\n                  },\n                  \"end_ref\": {\n                    \"type\": \"string\"\n                  }\n                },\n                \"required\": [\n                  \"start_ref\",\n                  \"end_ref\"\n                ],\n                \"additionalProperties\": false\n              },\n              {\n                \"type\": \"object\",\n                \"properties\": {\n                  \"text\": {\n                    \"type\": \"string\",\n                    \"minLength\": 1\n                  },\n                  \"occurrence\": {\n                    \"type\": \"integer\",\n                    \"minimum\": 1\n                  }\n                },\n                \"required\": [\n                  \"text\",\n                  \"occurrence\"\n                ],\n                \"additionalProperties\": false\n              }\n            ]\n          },\n          \"source_path\": {\n            \"type\": \"string\",\n            \"minLength\": 1\n          },\n          \"source_quote\": {\n            \"type\": \"string\",\n            \"minLength\": 1\n          }\n        },\n        \"required\": [\n          \"id\",\n          \"location\",\n          \"impact\",\n          \"goal\",\n          \"priority\",\n          \"claim\",\n          \"source_path\",\n          \"source_quote\"\n        ],\n        \"additionalProperties\": false\n      }\n    },\n    \"revision_scope\": {\n      \"type\": \"object\",\n      \"required\": [\n        \"mode\",\n        \"summary\"\n      ],\n      \"properties\": {\n        \"mode\": {\n          \"enum\": [\n            \"unrestricted\",\n            \"restricted\",\n            \"unclear\"\n          ]\n        },\n        \"summary\": {\n          \"type\": \"string\",\n          \"minLength\": 1\n        },\n        \"assessments\": {\n          \"type\": \"array\",\n          \"items\": {\n            \"type\": \"object\",\n            \"required\": [\n              \"issue_id\",\n              \"status\",\n              \"reason\"\n            ],\n            \"properties\": {\n              \"issue_id\": {\n                \"type\": \"string\",\n                \"minLength\": 1\n              },\n              \"status\": {\n                \"enum\": [\n                  \"editable\",\n                  \"outside_scope\",\n                  \"unclear\"\n                ]\n              },\n              \"reason\": {\n                \"type\": \"string\",\n                \"minLength\": 1\n              }\n            }\n          }\n        }\n      }\n    },\n    \"fact_support\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"object\",\n        \"properties\": {\n          \"claim\": {\n            \"anyOf\": [\n              {\n                \"type\": \"string\",\n                \"minLength\": 1\n              },\n              {\n                \"type\": \"object\",\n                \"properties\": {\n                  \"ref_id\": {\n                    \"type\": \"string\"\n                  }\n                },\n                \"required\": [\n                  \"ref_id\"\n                ],\n                \"additionalProperties\": false\n              },\n              {\n                \"type\": \"object\",\n                \"properties\": {\n                  \"start_ref\": {\n                    \"type\": \"string\"\n                  },\n                  \"end_ref\": {\n                    \"type\": \"string\"\n                  }\n                },\n                \"required\": [\n                  \"start_ref\",\n                  \"end_ref\"\n                ],\n                \"additionalProperties\": false\n              },\n              {\n                \"type\": \"object\",\n                \"properties\": {\n                  \"text\": {\n                    \"type\": \"string\",\n                    \"minLength\": 1\n                  },\n                  \"occurrence\": {\n                    \"type\": \"integer\",\n                    \"minimum\": 1\n                  }\n                },\n                \"required\": [\n                  \"text\",\n                  \"occurrence\"\n                ],\n                \"additionalProperties\": false\n              }\n            ]\n          },\n          \"source_path\": {\n            \"type\": \"string\",\n            \"minLength\": 1\n          },\n          \"source_quote\": {\n            \"type\": \"string\",\n            \"minLength\": 1\n          },\n          \"reason\": {\n            \"type\": \"string\",\n            \"minLength\": 1\n          }\n        },\n        \"required\": [\n          \"claim\",\n          \"source_path\",\n          \"source_quote\",\n          \"reason\"\n        ],\n        \"additionalProperties\": false\n      }\n    }\n  },\n  \"required\": [\n    \"summary\",\n    \"issues\",\n    \"revision_scope\"\n  ],\n  \"additionalProperties\": false\n}\n</OUTPUT_SCHEMA>\n仅输出该结构的JSON对象，不用Markdown围栏；说明放入指定文字字段，布尔字段只用true/false，数组字段即使只有一项也须用数组。",
+      "position": {
+        "x": 320,
+        "y": 180
+      },
+      "var_bindings": {
+        "length_context_file": {
+          "var_key": "length_context_file",
+          "mode": "reference"
+        },
+        "reader_preflight_feedback": {
+          "var_key": "reader_preflight_feedback"
+        },
+        "reader_fact_sources": {
+          "var_key": "reader_fact_sources"
+        }
+      },
+      "node_params": {
+        "output_selection": "completion_tool_message",
+        "json_repair_policy": "validate_only",
+        "json_output_schema": {
+          "type": "object",
+          "properties": {
+            "summary": {
+              "type": "string",
+              "minLength": 1
+            },
+            "issues": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^context-[A-Za-z0-9_-]+$"
+                  },
+                  "location": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "impact": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "goal": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "priority": {
+                    "type": "string",
+                    "enum": [
+                      "high",
+                      "medium",
+                      "low"
+                    ]
+                  },
+                  "claim": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "ref_id": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "ref_id"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "start_ref": {
+                            "type": "string"
+                          },
+                          "end_ref": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "start_ref",
+                          "end_ref"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "text": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "occurrence": {
+                            "type": "integer",
+                            "minimum": 1
+                          }
+                        },
+                        "required": [
+                          "text",
+                          "occurrence"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  },
+                  "source_path": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "source_quote": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "id",
+                  "location",
+                  "impact",
+                  "goal",
+                  "priority",
+                  "claim",
+                  "source_path",
+                  "source_quote"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "revision_scope": {
+              "type": "object",
+              "required": [
+                "mode",
+                "summary"
+              ],
+              "properties": {
+                "mode": {
+                  "enum": [
+                    "unrestricted",
+                    "restricted",
+                    "unclear"
+                  ]
+                },
+                "summary": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "assessments": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "issue_id",
+                      "status",
+                      "reason"
+                    ],
+                    "properties": {
+                      "issue_id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "status": {
+                        "enum": [
+                          "editable",
+                          "outside_scope",
+                          "unclear"
+                        ]
+                      },
+                      "reason": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "fact_support": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "claim": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "ref_id": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "ref_id"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "start_ref": {
+                            "type": "string"
+                          },
+                          "end_ref": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "start_ref",
+                          "end_ref"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "text": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "occurrence": {
+                            "type": "integer",
+                            "minimum": 1
+                          }
+                        },
+                        "required": [
+                          "text",
+                          "occurrence"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  },
+                  "source_path": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "source_quote": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "claim",
+                  "source_path",
+                  "source_quote",
+                  "reason"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "summary",
+            "issues",
+            "revision_scope"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "auto_flow": true,
+      "enable_complete_node_task": false,
+      "output_variable": "",
+      "enable_reject_upstream": false,
+      "max_reject_count": 2,
+      "save_output_to_file": true,
+      "output_file_path": "{{reader_preflight_raw_path}}",
+      "sub_workflow_params": {},
+      "auto_retry_count": 2,
+      "auto_retry_interval_seconds": 5,
+      "fail_auto_skip": false,
+      "require_non_empty_output": true
+    },
+    {
+      "id": "script_reader_context_commit",
+      "label": "验证独立资料审稿",
+      "node_type": "script",
+      "agent_type": "default",
+      "system_prompt_template": "",
+      "first_message": "",
+      "position": {
+        "x": 80,
+        "y": 100
+      },
+      "var_bindings": {},
+      "node_params": {
+        "script_source": "library",
+        "script_type": "python",
+        "script_group": "xs2",
+        "script_name": "reader_review",
+        "script_argv": [
+          "commit-context",
+          "--binding",
+          "{{reader_review_binding}}",
+          "--binding-sha",
+          "{{reader_review_binding_sha}}"
+        ],
+        "timeout": 30
+      },
+      "auto_flow": false,
+      "enable_complete_node_task": true,
+      "output_variable": "",
+      "enable_reject_upstream": true,
+      "max_reject_count": 3,
+      "save_output_to_file": false,
+      "output_file_path": "",
+      "sub_workflow_params": {},
+      "fail_auto_skip": false
+    },
+    {
+      "id": "script_reader_freeze",
+      "label": "冻结共同审稿来源",
+      "node_type": "script",
+      "agent_type": "default",
+      "system_prompt_template": "",
+      "first_message": "",
+      "position": {
+        "x": 80,
+        "y": 100
+      },
+      "var_bindings": {},
+      "node_params": {
+        "script_source": "library",
+        "script_type": "python",
+        "script_group": "xs2",
+        "script_name": "reader_review",
+        "script_argv": [
+          "freeze-parallel",
+          "--binding",
+          "{{reader_review_binding}}",
+          "--binding-sha",
+          "{{reader_review_binding_sha}}",
+          "--context",
+          "{{revision_context_path}}",
+          "--runtime",
+          "{{prose_policy_runtime}}"
+        ],
+        "timeout": 30
+      },
+      "auto_flow": false,
+      "enable_complete_node_task": true,
+      "output_variable": "",
+      "enable_reject_upstream": true,
+      "max_reject_count": 3,
+      "save_output_to_file": false,
+      "output_file_path": "",
+      "sub_workflow_params": {},
+      "fail_auto_skip": false
+    },
+    {
+      "id": "script_reader_join",
+      "label": "核对并行分支及复评需要",
+      "node_type": "script",
+      "agent_type": "default",
+      "system_prompt_template": "",
+      "first_message": "",
+      "position": {
+        "x": 80,
+        "y": 100
+      },
+      "var_bindings": {},
+      "node_params": {
+        "script_source": "library",
+        "script_type": "python",
+        "script_group": "xs2",
+        "script_name": "reader_review",
+        "script_argv": [
+          "join",
+          "--binding",
+          "{{reader_review_binding}}",
+          "--binding-sha",
+          "{{reader_review_binding_sha}}",
+          "--blind-sha",
+          "{{reader_blind_report_sha}}",
+          "--context-sha",
+          "{{reader_preflight_sha}}"
+        ],
+        "timeout": 30
+      },
+      "auto_flow": false,
+      "enable_complete_node_task": true,
+      "output_variable": "",
+      "enable_reject_upstream": true,
+      "max_reject_count": 3,
+      "save_output_to_file": false,
+      "output_file_path": "",
+      "sub_workflow_params": {},
+      "fail_auto_skip": false
+    },
+    {
+      "id": "script_reader_reconcile_bypass",
+      "label": "初审无待复核问题",
+      "node_type": "script",
+      "agent_type": "default",
+      "system_prompt_template": "",
+      "first_message": "",
+      "position": {
+        "x": 80,
+        "y": 100
+      },
+      "var_bindings": {},
+      "node_params": {
+        "script_source": "library",
+        "script_type": "python",
+        "script_group": "xs2",
+        "script_name": "reader_review",
+        "script_argv": [
+          "bypass",
+          "--binding",
+          "{{reader_review_binding}}",
+          "--binding-sha",
+          "{{reader_review_binding_sha}}"
+        ],
+        "timeout": 30
+      },
+      "auto_flow": false,
+      "enable_complete_node_task": true,
+      "output_variable": "",
+      "enable_reject_upstream": true,
+      "max_reject_count": 3,
+      "save_output_to_file": false,
+      "output_file_path": "",
+      "sub_workflow_params": {},
+      "fail_auto_skip": false
+    },
+    {
+      "id": "script_budget_agent_reader",
+      "label": "运行版本与输入预算",
+      "node_type": "script",
+      "agent_type": "default",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "first_message": "",
+      "system_prompt_template": "",
+      "var_bindings": {},
+      "auto_flow": false,
+      "enable_complete_node_task": true,
+      "enable_reject_upstream": false,
+      "fail_auto_skip": false,
+      "node_params": {
+        "script_source": "library",
+        "script_group": "xs2",
+        "script_name": "production_guard",
+        "script_type": "python",
+        "script_argv": [
+          "budget",
+          "--stage",
+          "polish",
+          "--chapter",
+          "{{chapter_number}}",
+          "--node",
+          "agent_reader"
+        ],
+        "timeout": 30
+      }
+    },
+    {
+      "id": "script_budget_agent_blind_reader",
+      "label": "运行版本与输入预算",
+      "node_type": "script",
+      "agent_type": "default",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "first_message": "",
+      "system_prompt_template": "",
+      "var_bindings": {},
+      "auto_flow": false,
+      "enable_complete_node_task": true,
+      "enable_reject_upstream": false,
+      "fail_auto_skip": false,
+      "node_params": {
+        "script_source": "library",
+        "script_group": "xs2",
+        "script_name": "production_guard",
+        "script_type": "python",
+        "script_argv": [
+          "budget",
+          "--stage",
+          "polish",
+          "--chapter",
+          "{{chapter_number}}",
+          "--node",
+          "agent_blind_reader"
+        ],
+        "timeout": 30
+      }
+    },
+    {
+      "id": "script_budget_agent_context_reader",
+      "label": "运行版本与输入预算",
+      "node_type": "script",
+      "agent_type": "default",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "first_message": "",
+      "system_prompt_template": "",
+      "var_bindings": {},
+      "auto_flow": false,
+      "enable_complete_node_task": true,
+      "enable_reject_upstream": false,
+      "fail_auto_skip": false,
+      "node_params": {
+        "script_source": "library",
+        "script_group": "xs2",
+        "script_name": "production_guard",
+        "script_type": "python",
+        "script_argv": [
+          "budget",
+          "--stage",
+          "polish",
+          "--chapter",
+          "{{chapter_number}}",
+          "--node",
+          "agent_context_reader"
+        ],
+        "timeout": 30
+      }
+    },
+    {
+      "id": "script_development_prepare",
+      "label": "读取待续稿与实测缺口",
+      "node_type": "script",
+      "agent_type": "default",
+      "node_params": {
+        "script_source": "library",
+        "script_group": "xs2",
+        "script_name": "local_revision",
+        "script_type": "python",
+        "script_argv": [
+          "development-prepare",
+          "--chapter",
+          "{{chapter_number}}",
+          "--target",
+          "{{target_word_count}}"
+        ],
+        "timeout": 40
+      },
+      "position": {
+        "x": 1470,
+        "y": 1390
+      },
+      "auto_flow": true,
+      "enable_reject_upstream": true
+    },
+    {
+      "id": "script_development_compose",
+      "label": "接入写手新增正文并计数",
+      "node_type": "script",
+      "agent_type": "default",
+      "node_params": {
+        "script_source": "library",
+        "script_group": "xs2",
+        "script_name": "local_revision",
+        "script_type": "python",
+        "script_argv": [
+          "development-compose",
+          "--chapter",
+          "{{chapter_number}}",
+          "--target",
+          "{{target_word_count}}"
+        ],
+        "timeout": 40,
+        "script_stdin_variable": "development_result"
+      },
+      "position": {
+        "x": 1470,
+        "y": 1390
+      },
+      "auto_flow": true,
+      "enable_reject_upstream": true
+    },
+    {
+      "id": "script_budget_development",
+      "label": "核对续写请求",
+      "node_type": "script",
+      "agent_type": "default",
+      "node_params": {
+        "script_source": "library",
+        "script_group": "xs2",
+        "script_name": "production_guard",
+        "script_type": "python",
+        "script_argv": [
+          "budget",
+          "--stage",
+          "polish",
+          "--chapter",
+          "{{chapter_number}}",
+          "--node",
+          "agent_development_writer"
+        ],
+        "timeout": 40
+      },
+      "position": {
+        "x": 1470,
+        "y": 1590
+      },
+      "auto_flow": true
+    },
+    {
+      "id": "agent_development_writer",
+      "label": "章节写手续写",
+      "node_type": "agent",
+      "agent_type": "novel-single-writer",
+      "first_message": "{{development_input}}\n【返回格式：以下schema与程序验证器一致，只约束JSON结构，不规定小说风格】\n<OUTPUT_SCHEMA>\n{\n  \"type\": \"object\",\n  \"properties\": {\n    \"sha256\": {\n      \"type\": \"string\",\n      \"minLength\": 1\n    },\n    \"additions\": {\n      \"type\": \"array\",\n      \"minItems\": 1,\n      \"items\": {\n        \"type\": \"object\",\n        \"properties\": {\n          \"after\": {\n            \"type\": \"string\",\n            \"minLength\": 1\n          },\n          \"text\": {\n            \"type\": \"string\",\n            \"minLength\": 1\n          }\n        },\n        \"required\": [\n          \"after\",\n          \"text\"\n        ],\n        \"additionalProperties\": false\n      }\n    }\n  },\n  \"required\": [\n    \"sha256\",\n    \"additions\"\n  ],\n  \"additionalProperties\": false\n}\n</OUTPUT_SCHEMA>\n仅输出该结构的JSON对象，不用Markdown围栏；说明放入指定文字字段，布尔字段只用true/false，数组字段即使只有一项也须用数组。",
+      "var_bindings": {
+        "development_input": {
+          "var_key": "development_input",
+          "mode": "reference"
+        }
+      },
+      "node_params": {
+        "json_output_schema": {
+          "type": "object",
+          "properties": {
+            "sha256": {
+              "type": "string",
+              "minLength": 1
+            },
+            "additions": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "after": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "text": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "after",
+                  "text"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "sha256",
+            "additions"
+          ],
+          "additionalProperties": false
+        },
+        "json_repair_policy": "validate_only"
+      },
+      "position": {
+        "x": 1470,
+        "y": 1690
+      },
+      "auto_flow": true,
+      "enable_complete_node_task": false,
+      "require_non_empty_output": true,
+      "output_variable": "development_result"
+    },
+    {
+      "id": "script_development_bypass",
+      "label": "沿用本章待审稿",
+      "node_type": "script",
+      "agent_type": "default",
+      "node_params": {
+        "script_source": "library",
+        "script_group": "xs2",
+        "script_name": "local_revision",
+        "script_type": "python",
+        "script_argv": [
+          "development-bypass",
+          "--chapter",
+          "{{chapter_number}}",
+          "--target",
+          "{{target_word_count}}"
+        ],
+        "timeout": 40
+      },
+      "position": {
+        "x": 1470,
+        "y": 1390
+      },
+      "auto_flow": true,
+      "enable_reject_upstream": true
+    },
+    {
+      "id": "script_golden_prepare",
+      "label": "冻结前三章待审正文",
+      "node_type": "script",
+      "agent_type": "default",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "first_message": "",
+      "system_prompt_template": "",
+      "var_bindings": {},
+      "auto_flow": false,
+      "enable_complete_node_task": true,
+      "enable_reject_upstream": false,
+      "fail_auto_skip": false,
+      "node_params": {
+        "script_source": "library",
+        "script_group": "xs2",
+        "script_name": "reader_review",
+        "script_type": "python",
+        "script_argv": [
+          "golden-prepare",
+          "--chapter",
+          "{{chapter_number}}"
+        ],
+        "timeout": 30
+      }
+    },
+    {
+      "id": "script_golden_commit",
+      "label": "核实逐章证据及前后承接",
+      "node_type": "script",
+      "agent_type": "default",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "first_message": "",
+      "system_prompt_template": "",
+      "var_bindings": {},
+      "auto_flow": false,
+      "enable_complete_node_task": true,
+      "enable_reject_upstream": true,
+      "fail_auto_skip": false,
+      "node_params": {
+        "script_source": "library",
+        "script_group": "xs2",
+        "script_name": "reader_review",
+        "script_type": "python",
+        "script_argv": [
+          "golden-commit",
+          "--chapter",
+          "{{chapter_number}}"
+        ],
+        "timeout": 30
+      },
+      "max_reject_count": 2
+    },
+    {
+      "id": "script_golden_gate",
+      "label": "核对连读报告与当前正文",
+      "node_type": "script",
+      "agent_type": "default",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "first_message": "",
+      "system_prompt_template": "",
+      "var_bindings": {},
+      "auto_flow": false,
+      "enable_complete_node_task": true,
+      "enable_reject_upstream": false,
+      "fail_auto_skip": false,
+      "node_params": {
+        "script_source": "library",
+        "script_group": "xs2",
+        "script_name": "reader_review",
+        "script_type": "python",
+        "script_argv": [
+          "golden-gate",
+          "--chapter",
+          "{{chapter_number}}"
+        ],
+        "timeout": 30
+      }
+    },
+    {
+      "id": "script_budget_agent_golden_three_reader",
+      "label": "核对连读输入预算",
+      "node_type": "script",
+      "agent_type": "default",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "first_message": "",
+      "system_prompt_template": "",
+      "var_bindings": {},
+      "auto_flow": false,
+      "enable_complete_node_task": true,
+      "enable_reject_upstream": false,
+      "fail_auto_skip": false,
+      "node_params": {
+        "script_source": "library",
+        "script_group": "xs2",
+        "script_name": "production_guard",
+        "script_type": "python",
+        "script_argv": [
+          "budget",
+          "--stage",
+          "polish",
+          "--chapter",
+          "{{chapter_number}}",
+          "--node",
+          "agent_golden_three_reader"
+        ],
+        "timeout": 30
+      }
+    },
+    {
+      "id": "agent_golden_three_reader",
+      "label": "黄金三章连读",
+      "node_type": "agent",
+      "agent_type": "xs2-golden-three-reader",
+      "system_prompt_template": "",
+      "first_message": "按顺序通读前三章，根据正文评估读者期待、铺垫、兑现与下一章吸引力。\n{{golden_input}}\n请按本书语言给出报告。\n<OUTPUT_SCHEMA>\n{\n  \"type\": \"object\",\n  \"properties\": {\n    \"chapters\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"object\",\n        \"properties\": {\n          \"chapter\": {\n            \"enum\": [\n              \"0001\",\n              \"0002\",\n              \"0003\"\n            ]\n          },\n          \"expectation\": {\n            \"type\": \"object\",\n            \"properties\": {\n              \"quote\": {\n                \"type\": \"string\",\n                \"minLength\": 1\n              },\n              \"reading\": {\n                \"type\": \"string\",\n                \"minLength\": 1\n              }\n            },\n            \"required\": [\n              \"quote\",\n              \"reading\"\n            ],\n            \"additionalProperties\": false\n          },\n          \"build\": {\n            \"type\": \"object\",\n            \"properties\": {\n              \"quote\": {\n                \"type\": \"string\",\n                \"minLength\": 1\n              },\n              \"reading\": {\n                \"type\": \"string\",\n                \"minLength\": 1\n              }\n            },\n            \"required\": [\n              \"quote\",\n              \"reading\"\n            ],\n            \"additionalProperties\": false\n          },\n          \"payoff\": {\n            \"type\": \"object\",\n            \"properties\": {\n              \"quote\": {\n                \"type\": \"string\",\n                \"minLength\": 1\n              },\n              \"reading\": {\n                \"type\": \"string\",\n                \"minLength\": 1\n              }\n            },\n            \"required\": [\n              \"quote\",\n              \"reading\"\n            ],\n            \"additionalProperties\": false\n          },\n          \"next_hook\": {\n            \"type\": \"object\",\n            \"properties\": {\n              \"quote\": {\n                \"type\": \"string\",\n                \"minLength\": 1\n              },\n              \"reading\": {\n                \"type\": \"string\",\n                \"minLength\": 1\n              }\n            },\n            \"required\": [\n              \"quote\",\n              \"reading\"\n            ],\n            \"additionalProperties\": false\n          },\n          \"status\": {\n            \"enum\": [\n              \"pass\",\n              \"revise\"\n            ]\n          },\n          \"revision\": {\n            \"type\": \"string\"\n          }\n        },\n        \"required\": [\n          \"chapter\",\n          \"expectation\",\n          \"build\",\n          \"payoff\",\n          \"next_hook\",\n          \"status\",\n          \"revision\"\n        ],\n        \"additionalProperties\": false\n      },\n      \"minItems\": 3,\n      \"maxItems\": 3\n    },\n    \"transitions\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"object\",\n        \"properties\": {\n          \"from\": {\n            \"enum\": [\n              \"0001\",\n              \"0002\"\n            ]\n          },\n          \"to\": {\n            \"enum\": [\n              \"0002\",\n              \"0003\"\n            ]\n          },\n          \"promise_quote\": {\n            \"type\": \"string\",\n            \"minLength\": 1\n          },\n          \"response_quote\": {\n            \"type\": \"string\",\n            \"minLength\": 1\n          },\n          \"status\": {\n            \"enum\": [\n              \"paid\",\n              \"deferred\",\n              \"broken\"\n            ]\n          },\n          \"reading\": {\n            \"type\": \"string\",\n            \"minLength\": 1\n          },\n          \"revision\": {\n            \"type\": \"string\"\n          }\n        },\n        \"required\": [\n          \"from\",\n          \"to\",\n          \"promise_quote\",\n          \"response_quote\",\n          \"status\",\n          \"reading\",\n          \"revision\"\n        ],\n        \"additionalProperties\": false\n      },\n      \"minItems\": 2,\n      \"maxItems\": 2\n    }\n  },\n  \"required\": [\n    \"chapters\",\n    \"transitions\"\n  ],\n  \"additionalProperties\": false\n}\n</OUTPUT_SCHEMA>",
+      "position": {
+        "x": 160,
+        "y": 100
+      },
+      "var_bindings": {},
+      "node_params": {
+        "output_selection": "completion_tool_message",
+        "json_repair_policy": "validate_only",
+        "json_output_schema": {
+          "type": "object",
+          "properties": {
+            "chapters": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "chapter": {
+                    "enum": [
+                      "0001",
+                      "0002",
+                      "0003"
+                    ]
+                  },
+                  "expectation": {
+                    "type": "object",
+                    "properties": {
+                      "quote": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "reading": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "quote",
+                      "reading"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "build": {
+                    "type": "object",
+                    "properties": {
+                      "quote": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "reading": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "quote",
+                      "reading"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "payoff": {
+                    "type": "object",
+                    "properties": {
+                      "quote": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "reading": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "quote",
+                      "reading"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "next_hook": {
+                    "type": "object",
+                    "properties": {
+                      "quote": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "reading": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "quote",
+                      "reading"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "status": {
+                    "enum": [
+                      "pass",
+                      "revise"
+                    ]
+                  },
+                  "revision": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "chapter",
+                  "expectation",
+                  "build",
+                  "payoff",
+                  "next_hook",
+                  "status",
+                  "revision"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "transitions": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "from": {
+                    "enum": [
+                      "0001",
+                      "0002"
+                    ]
+                  },
+                  "to": {
+                    "enum": [
+                      "0002",
+                      "0003"
+                    ]
+                  },
+                  "promise_quote": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "response_quote": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "status": {
+                    "enum": [
+                      "paid",
+                      "deferred",
+                      "broken"
+                    ]
+                  },
+                  "reading": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "revision": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "from",
+                  "to",
+                  "promise_quote",
+                  "response_quote",
+                  "status",
+                  "reading",
+                  "revision"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "required": [
+            "chapters",
+            "transitions"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "auto_flow": true,
+      "enable_complete_node_task": false,
+      "output_variable": "",
+      "enable_reject_upstream": false,
+      "max_reject_count": 2,
+      "save_output_to_file": true,
+      "output_file_path": "{{golden_raw_path}}",
+      "sub_workflow_params": {},
+      "auto_retry_count": 2,
+      "auto_retry_interval_seconds": 5,
+      "fail_auto_skip": false,
+      "require_non_empty_output": true
+    },
+    {
+      "id": "script_golden_bypass",
+      "label": "确认本次无需重复连读",
+      "node_type": "script",
+      "agent_type": "default",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "first_message": "",
+      "system_prompt_template": "",
+      "var_bindings": {},
+      "auto_flow": false,
+      "enable_complete_node_task": true,
+      "enable_reject_upstream": false,
+      "fail_auto_skip": false,
+      "node_params": {
+        "script_source": "library",
+        "script_group": "xs2",
+        "script_name": "reader_review",
+        "script_type": "python",
+        "script_argv": [
+          "golden-bypass",
+          "--chapter",
+          "{{chapter_number}}"
+        ],
+        "timeout": 30
+      }
     }
   ],
   "edges": [
-    {
-      "id": "edge-start-sync_down",
-      "source": "script_production_start",
-      "target": "script_story_context"
-    },
     {
       "id": "edge-sync_down-sc",
       "source": "script_sync_down",
@@ -2864,7 +4783,7 @@
     {
       "id": "edge-sync_polish-end",
       "source": "script_sync_polish",
-      "target": "script_production_finish"
+      "target": "script_reader_review_prepare"
     },
     {
       "source": "script_composition_ready",
@@ -2987,9 +4906,9 @@
       "target": "script_composition_ready"
     },
     {
-      "id": "composition-script_story_context-script_composition_prepare",
+      "id": "edge-script_story_context-script_development_prepare",
       "source": "script_story_context",
-      "target": "script_composition_prepare"
+      "target": "script_development_prepare"
     },
     {
       "id": "composition-gw_composition_enabled-script_composition_bypass",
@@ -3245,6 +5164,194 @@
       "id": "edge-continuity-script_continuity_focused_ready-script_sync_polish",
       "source": "script_continuity_focused_ready",
       "target": "script_sync_polish"
+    },
+    {
+      "id": "handoff-edge-reader-end",
+      "source": "agent_reader",
+      "target": "script_reader_merge"
+    },
+    {
+      "source": "agent_blind_reader",
+      "target": "script_reader_blind_commit",
+      "id": "handoff-agent_blind_reader-script_reader_blind_commit"
+    },
+    {
+      "source": "script_reader_freeze",
+      "target": "gw_reader_parallel",
+      "id": "handoff-script_reader_freeze-gw_reader_parallel"
+    },
+    {
+      "source": "gw_reader_parallel",
+      "target": "script_budget_agent_blind_reader",
+      "id": "handoff-gw_reader_parallel-script_budget_agent_blind_reader"
+    },
+    {
+      "source": "gw_reader_parallel",
+      "target": "script_budget_agent_context_reader",
+      "id": "handoff-gw_reader_parallel-script_budget_agent_context_reader"
+    },
+    {
+      "source": "script_reader_blind_commit",
+      "target": "gw_reader_join",
+      "id": "handoff-script_reader_blind_commit-gw_reader_join"
+    },
+    {
+      "source": "agent_context_reader",
+      "target": "script_reader_context_commit",
+      "id": "handoff-agent_context_reader-script_reader_context_commit"
+    },
+    {
+      "source": "script_reader_context_commit",
+      "target": "gw_reader_join",
+      "id": "handoff-script_reader_context_commit-gw_reader_join"
+    },
+    {
+      "source": "gw_reader_join",
+      "target": "script_reader_join",
+      "id": "handoff-gw_reader_join-script_reader_join"
+    },
+    {
+      "source": "script_reader_join",
+      "target": "gw_reader_reconcile",
+      "id": "handoff-script_reader_join-gw_reader_reconcile"
+    },
+    {
+      "source": "gw_reader_reconcile",
+      "target": "script_budget_agent_reader",
+      "condition": {
+        "expression": "{{reader_reconcile_required}} == yes"
+      },
+      "id": "handoff-gw_reader_reconcile-script_budget_agent_reader"
+    },
+    {
+      "source": "gw_reader_reconcile",
+      "target": "script_reader_reconcile_bypass",
+      "condition": {
+        "is_default": true
+      },
+      "id": "handoff-gw_reader_reconcile-script_reader_reconcile_bypass"
+    },
+    {
+      "source": "script_reader_reconcile_bypass",
+      "target": "script_reader_merge",
+      "id": "handoff-script_reader_reconcile_bypass-script_reader_merge"
+    },
+    {
+      "source": "script_budget_agent_reader",
+      "target": "agent_reader",
+      "id": "handoff-script_budget_agent_reader-agent_reader"
+    },
+    {
+      "source": "script_budget_agent_blind_reader",
+      "target": "agent_blind_reader",
+      "id": "handoff-script_budget_agent_blind_reader-agent_blind_reader"
+    },
+    {
+      "source": "script_budget_agent_context_reader",
+      "target": "agent_context_reader",
+      "id": "handoff-script_budget_agent_context_reader-agent_context_reader"
+    },
+    {
+      "id": "handoff-script_reader_review_prepare-next",
+      "source": "script_reader_review_prepare",
+      "target": "script_reader_freeze"
+    },
+    {
+      "id": "edge-script_production_start-script_story_context",
+      "source": "script_production_start",
+      "target": "script_story_context"
+    },
+    {
+      "id": "dev-script_development_prepare-gw_development",
+      "source": "script_development_prepare",
+      "target": "gw_development"
+    },
+    {
+      "id": "dev-gw_development-script_budget_development",
+      "source": "gw_development",
+      "target": "script_budget_development",
+      "condition": {
+        "expression": "{{development_mode}} == write"
+      }
+    },
+    {
+      "id": "dev-script_budget_development-agent_development_writer",
+      "source": "script_budget_development",
+      "target": "agent_development_writer"
+    },
+    {
+      "id": "dev-agent_development_writer-script_development_compose",
+      "source": "agent_development_writer",
+      "target": "script_development_compose"
+    },
+    {
+      "id": "edge-script_development_compose-script_composition_prepare",
+      "source": "script_development_compose",
+      "target": "script_composition_prepare"
+    },
+    {
+      "id": "edge-gw_development-script_development_bypass",
+      "source": "gw_development",
+      "target": "script_development_bypass",
+      "condition": {
+        "is_default": true
+      }
+    },
+    {
+      "id": "edge-script_development_bypass-script_composition_prepare",
+      "source": "script_development_bypass",
+      "target": "script_composition_prepare"
+    },
+    {
+      "id": "golden-script_reader_merge-script_golden_prepare",
+      "source": "script_reader_merge",
+      "target": "script_golden_prepare"
+    },
+    {
+      "id": "golden-script_golden_prepare-gw_golden_three",
+      "source": "script_golden_prepare",
+      "target": "gw_golden_three"
+    },
+    {
+      "id": "golden-gw_golden_three-script_budget_agent_golden_three_reader",
+      "source": "gw_golden_three",
+      "target": "script_budget_agent_golden_three_reader",
+      "condition": {
+        "expression": "{{golden_mode}} == read"
+      }
+    },
+    {
+      "id": "golden-script_budget_agent_golden_three_reader-agent_golden_three_reader",
+      "source": "script_budget_agent_golden_three_reader",
+      "target": "agent_golden_three_reader"
+    },
+    {
+      "id": "golden-agent_golden_three_reader-script_golden_commit",
+      "source": "agent_golden_three_reader",
+      "target": "script_golden_commit"
+    },
+    {
+      "id": "golden-script_golden_commit-script_golden_gate",
+      "source": "script_golden_commit",
+      "target": "script_golden_gate"
+    },
+    {
+      "id": "golden-gw_golden_three-script_golden_bypass",
+      "source": "gw_golden_three",
+      "target": "script_golden_bypass",
+      "condition": {
+        "is_default": true
+      }
+    },
+    {
+      "id": "golden-script_golden_gate-script_production_finish",
+      "source": "script_golden_gate",
+      "target": "script_production_finish"
+    },
+    {
+      "id": "golden-script_golden_bypass-script_golden_gate",
+      "source": "script_golden_bypass",
+      "target": "script_golden_gate"
     }
   ],
   "variables": [
@@ -3264,12 +5371,12 @@
       "key": "chapter_file",
       "name": "章节正文",
       "type": "file",
-      "default": "story/{{chapter_number}}/chapter.md",
+      "default": "",
       "required": false,
       "description": "SC/PL/PP 读取",
       "options": [],
-      "source_type": "input",
-      "source_node_id": "",
+      "source_type": "output",
+      "source_node_id": "script_production_start",
       "hidden": true
     },
     {
@@ -4175,6 +6282,243 @@
       "source_type": "output",
       "source_node_id": "",
       "hidden": true
+    },
+    {
+      "key": "handoff_body",
+      "name": "本次润色稿",
+      "type": "text",
+      "default": "",
+      "hidden": true,
+      "required": false,
+      "source_type": "output"
+    },
+    {
+      "key": "reader_blind_input",
+      "name": "reader_blind_input",
+      "type": "file",
+      "source_type": "output",
+      "default": "",
+      "required": false,
+      "hidden": true
+    },
+    {
+      "key": "reader_blind_raw_path",
+      "name": "reader_blind_raw_path",
+      "type": "text",
+      "source_type": "output",
+      "default": "",
+      "required": false,
+      "hidden": true
+    },
+    {
+      "key": "reader_blind_report",
+      "name": "reader_blind_report",
+      "type": "file",
+      "source_type": "output",
+      "default": "",
+      "required": false,
+      "hidden": true
+    },
+    {
+      "key": "reader_context_report_path",
+      "name": "reader_context_report_path",
+      "type": "text",
+      "source_type": "output",
+      "default": "",
+      "required": false,
+      "hidden": true
+    },
+    {
+      "key": "reader_review_binding",
+      "name": "reader_review_binding",
+      "type": "text",
+      "source_type": "output",
+      "default": "",
+      "required": false,
+      "hidden": true
+    },
+    {
+      "key": "reader_review_binding_sha",
+      "name": "reader_review_binding_sha",
+      "type": "text",
+      "source_type": "output",
+      "default": "",
+      "required": false,
+      "hidden": true
+    },
+    {
+      "key": "reader_blind_report_sha",
+      "name": "reader_blind_report_sha",
+      "type": "text",
+      "source_type": "output",
+      "default": "",
+      "required": false,
+      "hidden": true
+    },
+    {
+      "key": "reader_context_feedback",
+      "name": "审稿报告格式反馈",
+      "type": "file",
+      "required": false,
+      "hidden": true,
+      "default": "",
+      "source_type": "output"
+    },
+    {
+      "key": "reader_blind_feedback",
+      "name": "独立审稿报告格式反馈",
+      "type": "file",
+      "required": false,
+      "hidden": true,
+      "default": "",
+      "source_type": "output"
+    },
+    {
+      "key": "reader_revision_context",
+      "name": "作者范围与自动建议",
+      "type": "file",
+      "source_type": "output",
+      "default": "",
+      "hidden": true,
+      "required": false
+    },
+    {
+      "key": "reader_blind_model",
+      "name": "reader_blind_model",
+      "type": "file",
+      "source_type": "output",
+      "default": "",
+      "hidden": true,
+      "required": false
+    },
+    {
+      "key": "reader_preflight_raw_path",
+      "name": "reader_preflight_raw_path",
+      "type": "text",
+      "source_type": "output",
+      "hidden": true,
+      "required": false,
+      "default": ""
+    },
+    {
+      "key": "reader_preflight_path",
+      "name": "reader_preflight_path",
+      "type": "text",
+      "source_type": "output",
+      "hidden": true,
+      "required": false,
+      "default": ""
+    },
+    {
+      "key": "reader_preflight_feedback",
+      "name": "reader_preflight_feedback",
+      "type": "file",
+      "source_type": "output",
+      "hidden": true,
+      "required": false,
+      "default": ""
+    },
+    {
+      "key": "reader_parallel_sources",
+      "name": "reader_parallel_sources",
+      "type": "text",
+      "source_type": "output",
+      "hidden": true,
+      "required": false,
+      "default": ""
+    },
+    {
+      "key": "reader_preflight_sha",
+      "name": "reader_preflight_sha",
+      "type": "text",
+      "source_type": "output",
+      "hidden": true,
+      "required": false,
+      "default": ""
+    },
+    {
+      "key": "reader_reconcile_required",
+      "name": "reader_reconcile_required",
+      "type": "text",
+      "source_type": "output",
+      "hidden": true,
+      "required": false,
+      "default": ""
+    },
+    {
+      "key": "reader_fact_sources",
+      "name": "reader_fact_sources",
+      "type": "file",
+      "source_type": "output",
+      "hidden": true,
+      "required": false,
+      "default": ""
+    },
+    {
+      "key": "reader_fact_conflicts",
+      "name": "reader_fact_conflicts",
+      "type": "file",
+      "source_type": "output",
+      "hidden": true,
+      "required": false,
+      "default": ""
+    },
+    {
+      "key": "development_input",
+      "name": "development_input",
+      "type": "file",
+      "source_type": "output",
+      "default": "",
+      "hidden": true,
+      "required": false
+    },
+    {
+      "key": "development_mode",
+      "name": "development_mode",
+      "type": "text",
+      "source_type": "output",
+      "default": "",
+      "hidden": true,
+      "required": false
+    },
+    {
+      "key": "development_result",
+      "name": "development_result",
+      "type": "text",
+      "source_type": "output",
+      "default": "",
+      "hidden": true,
+      "required": false
+    },
+    {
+      "key": "golden_mode",
+      "name": "golden_mode",
+      "type": "text",
+      "source_type": "output",
+      "source_node_id": "script_golden_prepare",
+      "default": "",
+      "hidden": true,
+      "required": false
+    },
+    {
+      "key": "golden_input",
+      "name": "golden_input",
+      "type": "file",
+      "source_type": "output",
+      "source_node_id": "script_golden_prepare",
+      "default": "",
+      "hidden": true,
+      "required": false
+    },
+    {
+      "key": "golden_raw_path",
+      "name": "golden_raw_path",
+      "type": "text",
+      "source_type": "output",
+      "source_node_id": "script_golden_prepare",
+      "default": "",
+      "hidden": true,
+      "required": false
     }
   ],
   "gateways": [
@@ -4242,6 +6586,40 @@
         "y": 2190
       },
       "converge_gateway_id": null
+    },
+    {
+      "id": "gw_reader_parallel",
+      "gateway_type": "parallel",
+      "label": "并行独立审稿",
+      "converge_gateway_id": "gw_reader_join"
+    },
+    {
+      "id": "gw_reader_join",
+      "gateway_type": "converge",
+      "label": "完整汇合"
+    },
+    {
+      "id": "gw_reader_reconcile",
+      "gateway_type": "condition",
+      "label": "仅复核有明确反向证据的事实冲突"
+    },
+    {
+      "id": "gw_development",
+      "gateway_type": "condition",
+      "label": "章节需要续写",
+      "position": {
+        "x": 240,
+        "y": 80
+      }
+    },
+    {
+      "id": "gw_golden_three",
+      "gateway_type": "condition",
+      "label": "前三章是否需要连读",
+      "position": {
+        "x": 200,
+        "y": 200
+      }
     }
   ],
   "execution_schemes": [

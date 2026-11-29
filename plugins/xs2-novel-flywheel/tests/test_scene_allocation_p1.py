@@ -171,9 +171,17 @@ def test_one_scene_small_target_is_not_rejected_by_unused_six_slot_budget(tmp_pa
     m.main();assert m.read_json(directory/'allocation.json')['scenes'][0]['draft_target']==4
 
 
-@pytest.mark.parametrize('count,assembly_retry,writer_type',[(1,False,'muti'),(3,False,'muti'),
-    (3,False,'multi'),(6,False,'muti'),(3,True,'muti'),(1,False,'single')])
-def test_real_scheduler_runs_only_planned_scenes_with_actual_allocation_clis(tmp_path,monkeypatch,caplog,count,assembly_retry,writer_type):
+@pytest.mark.parametrize('count,assembly_retry,writer_type,mode',[
+    pytest.param(1,False,'muti','short_full',id='1-False-muti'),
+    pytest.param(3,False,'muti','short_full',id='3-False-muti'),
+    pytest.param(3,False,'multi','short_full',id='3-False-multi'),
+    pytest.param(6,False,'muti','short_full',id='6-False-muti'),
+    pytest.param(3,True,'muti','short_full',id='3-True-muti'),
+    pytest.param(1,False,'single','short_full',id='1-False-single'),
+    pytest.param(3,False,'multi','serial_chapter',id='long-multi'),
+    pytest.param(1,False,'single','serial_chapter',id='long-single'),
+])
+def test_real_scheduler_runs_only_planned_scenes_with_actual_allocation_clis(tmp_path,monkeypatch,caplog,count,assembly_retry,writer_type,mode):
     import asyncio
     import os
     import shlex
@@ -189,10 +197,12 @@ def test_real_scheduler_runs_only_planned_scenes_with_actual_allocation_clis(tmp
     from src.core import llm_client
     from src.web import novel_plugin
     from langchain_core.messages import AIMessage
+    from test_length_quality import quality
     caplog.set_level('ERROR',logger='src.workflow.variable_resolution')
     m=module();plugin=Path(__file__).resolve().parents[1]
     raw=json.loads((plugin/'resources/workflows/mvp/definition.json').read_text(encoding='utf-8'))
     wf=WorkflowDef.from_dict(raw);assert not wf.validate()
+    handoff=quality().handoff()
     calls=[]
     rehearsal_calls=[]
     (tmp_path/'meta').mkdir()
@@ -245,6 +255,14 @@ def test_real_scheduler_runs_only_planned_scenes_with_actual_allocation_clis(tmp
         async def execute(self,ctx):
             calls.append(ctx.node_def.id)
             directory=tmp_path/ctx.parameter_values['multi_dir']
+            if ctx.node_def.id=='agent_continuity_review':
+                packet=(tmp_path/ctx.parameter_values['continuity_review_input']).read_text(encoding='utf-8')
+                source=json.loads(packet.split('\n\n',1)[1])
+                body=m.read_json(tmp_path/'cache/si/chapter.json')['body']
+                assert source['sha256']==hashlib.sha256(body.encode()).hexdigest()
+                report={'sha256':source['sha256'],'redundancy_checked':True,'issues':[],
+                        'pair_checks':dict.fromkeys(source.get('待逐对核对',{}),'distinct')}
+                return NodeResult(status='completed',outputs={'continuity_review_result':json.dumps(report)})
             if ctx.node_def.id=='agent_nw':
                 sequence=plan(count)
                 sequence['scenes'][-1]['rehearsal_cast']=['阿杏','掌柜']
@@ -264,10 +282,26 @@ def test_real_scheduler_runs_only_planned_scenes_with_actual_allocation_clis(tmp
     class Script(BaseNodePlugin):
         node_type='script'
         async def execute(self,ctx):
-            if not ctx.node_def.id.startswith('script_multi_'):return NodeResult(status='completed')
             params=ctx.node_def.node_params
-            args=[await resolve_placeholders(x,ctx.parameter_values,ctx.definition.variables,str(tmp_path)) for x in params['script_argv']]
-            run=subprocess.run([sys.executable,str(plugin/'resources/script-library/xs2/multi_scene/multi_scene.py'),*args],
+            key=ctx.node_def.id
+            if key=='script_production_start':
+                assert '--chapter-handoff' in params['script_argv']
+                handoff.start(tmp_path,'mvp','0001',ctx.task_id)
+                _,folder=handoff.locations('0001',ctx.task_id)
+                return NodeResult(status='completed',outputs={'handoff_writer_body':folder+'/writer.md'})
+            if key=='script_production_finish':
+                handoff.finish_writer(tmp_path,'0001',ctx.task_id)
+                return NodeResult(status='completed')
+            name=params.get('script_name')
+            if name not in {'multi_scene','manuscript_continuity','si_post'} and key!='script_render_si':
+                return NodeResult(status='completed')
+            if 'script_argv' in params:
+                args=[await resolve_placeholders(x,ctx.parameter_values,ctx.definition.variables,str(tmp_path)) for x in params['script_argv']]
+            else:
+                args=shlex.split(await resolve_placeholders(params['script_args'],ctx.parameter_values,ctx.definition.variables,str(tmp_path)))
+            path=plugin/'resources/script-library'/params['script_group']/name/(name+'.py')
+            stdin=ctx.parameter_values.get(params.get('script_stdin_variable',''),'')
+            run=subprocess.run([sys.executable,str(path),*args],input=stdin.encode('utf-8'),
                 cwd=tmp_path,capture_output=True,env={**os.environ,'TASK_ID':ctx.task_id,'PYTHONUTF8':'1','PYTHONIOENCODING':'utf-8'},
                 creationflags=0x08000000 if sys.platform=='win32' else 0)
             rejection=_parse_reject_upstream(run.stdout.decode('utf-8'))
@@ -282,7 +316,7 @@ def test_real_scheduler_runs_only_planned_scenes_with_actual_allocation_clis(tmp
     async def no_save(*_):pass
     monkeypatch.setattr(engine,'_save_task_state',no_save);monkeypatch.setattr(engine,'_push_wf_task_update',lambda *_:None)
     values={v['key']:v.get('default','') for v in raw['variables']}
-    values.update(writer_type=writer_type,preparation_mode='compact',conflict_plan_mode='short_full',chapter_number='0001',
+    values.update(writer_type=writer_type,preparation_mode='compact',conflict_plan_mode=mode,chapter_number='0001',
                   target_word_count='500-550',learning_context='adopted.md')
     task=WorkflowTask(task_id='task-scheduler-p1',workflow_id=wf.workflow_id,status='running',parameter_values=values)
     async def run():
@@ -294,15 +328,23 @@ def test_real_scheduler_runs_only_planned_scenes_with_actual_allocation_clis(tmp
     assert len(rehearsal_calls)==5
     owner='agent_sw' if writer_type=='single' else 'agent_si'
     assert task.node_states[f'rehearse_{owner}'].token_usage['test:writer']['total_tokens']==75
+    assert calls[-2:]==[owner,'agent_continuity_review']
+    result=m.read_json(tmp_path/'cache/si/chapter.json')['body']
+    receipt=m.read_json(tmp_path/task.parameter_values['continuity_receipt'])
+    assert receipt['task']==task.task_id and receipt['before']==receipt['after']==hashlib.sha256(result.encode()).hexdigest()
+    marker,_=handoff.locations('0001',task.task_id)
+    record=handoff.read(tmp_path/marker)
+    writer_file=tmp_path/task.parameter_values['handoff_writer_body']
+    assert record['phase']=='written' and record['writer']==task.task_id
+    assert tmp_path/record['source']==writer_file and record['source_sha256']==handoff.digest(writer_file)
+    assert writer_file.read_text(encoding='utf-8').rstrip()==result
     if writer_type=='single':
-        assert calls[-1]=='agent_sw' and not set(calls)&set(m.WRITERS)
-        assert m.read_json(tmp_path/'cache/si/chapter.json')['body']=='试演后单写手交稿'
+        assert not set(calls)&set(m.WRITERS)
+        assert result=='试演后单写手交稿'
         return
     expected=[m.WRITERS[i-1] for i in list(range(1,count))+[6]]
     assert set(calls)&set(m.WRITERS)==set(expected)
-    assert calls[-1]=='agent_si'
     for i in range(count,6):assert task.node_states[m.WRITERS[i-1]].status=='skipped'
-    result=m.read_json(tmp_path/'cache/si/chapter.json')['body']
     assert len(result.split('\n\n'))==count
     if assembly_retry:
         assert calls.count('agent_dw') == 1

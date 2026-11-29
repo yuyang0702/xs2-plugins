@@ -220,7 +220,7 @@ def delivery_matches(root, report):
 
 
 def build_manuscript(output: str, manifest: str, *, mode='book', binding='', task_id='',
-                     lead_review='') -> dict[str, object]:
+                     lead_review='', sections='', cut='') -> dict[str, object]:
     root = Path.cwd().resolve()
     target=_artifact_path(root,output);manifest_path=_artifact_path(root,manifest)
     if target==manifest_path:raise ValueError('正文导出与清单不能使用同一目标文件')
@@ -287,7 +287,7 @@ def build_manuscript(output: str, manifest: str, *, mode='book', binding='', tas
                     raise LeadRevisionNeeded('请按衔接复核改写导语：' + handoff['reason'])
         elif binding or lead_review:
             raise ValueError('导语设置已有变化，请重新导出')
-        sections: list[str] = [];exported: list[dict[str, object]] = [];sources={}
+        chapters_text: list[str] = [];exported: list[dict[str, object]] = [];sources={}
         for path in chapters:
             raw=path.read_bytes();sources[path]=raw
             content=raw.decode('utf-8').replace('\r\n','\n').replace('\r','\n').strip()
@@ -296,12 +296,12 @@ def build_manuscript(output: str, manifest: str, *, mode='book', binding='', tas
             first = content.splitlines()[0].strip()
             heading = re.sub(r'^#{1,6}\s*', '', first)
             has_title = bool(re.match(r'^第[一二三四五六七八九十百千零〇两0-9]+[章回节卷](?:\s|[·：:、.]|$)', heading))
-            if has_title:sections.append(content if first.startswith('#') else '# ' + content)
+            if has_title:chapters_text.append(content if first.startswith('#') else '# ' + content)
             elif body_only:
-                sections.append(content)
+                chapters_text.append(content)
                 omitted_synthetic_heading = True
-            elif lead and len(chapters) == 1 and project.get('mode') == 'short':sections.append(content)
-            else:sections.append(f"# 第{chapter}章\n\n{content}")
+            elif lead and len(chapters) == 1 and project.get('mode') == 'short':chapters_text.append(content)
+            else:chapters_text.append(f"# 第{chapter}章\n\n{content}")
             exported.append({"chapter": chapter, "path": path.relative_to(root).as_posix(), "characters": len(content)})
         report = {"generated_at": datetime.now(timezone.utc).isoformat(),
                   "output": target.relative_to(root).as_posix(),"chapter_count": len(exported),"chapters": exported}
@@ -331,7 +331,7 @@ def build_manuscript(output: str, manifest: str, *, mode='book', binding='', tas
         if (sorted((root/'story').glob('*/chapter.md'),key=chapter_key)!=chapters
                 or any(path.read_bytes()!=raw for path,raw in sources.items())):
             raise ValueError('导出期间章节来源已有变化，未发布')
-        manuscript = "\n\n---\n\n".join(sections) + ("\n" if sections else "")
+        manuscript = "\n\n---\n\n".join(chapters_text) + ("\n" if chapters_text else "")
         rendered = lead + '\n\n' + manuscript if lead else manuscript
         page = _artifact_path(root, 'export/manuscript.md')
         default_manifest = _artifact_path(root, 'export/manifest.json')
@@ -345,6 +345,16 @@ def build_manuscript(output: str, manifest: str, *, mode='book', binding='', tas
         manifests = {manifest_path, default_manifest}
         if manifests.intersection(artifacts):
             raise ValueError('导出清单不能覆盖作品页或下载稿')
+        if sections and project.get('mode') == 'short':
+            editor = _execution_guard().load('short_section_acceptance',
+                Path(__file__).resolve().with_name('section_review.py'))
+            submission = artifacts.get(_artifact_path(root, 'export/知乎投稿正文.txt'), rendered)
+            result = editor.assess(root, task_id, sections, cut, submission, lead, _artifact_path, _atomic_text)
+            if sections == 'prepare':
+                return result
+            report['section_review'] = result
+        elif sections == 'accept':
+            raise ValueError('验收期间作品类型已变化，请重新导出')
         report['delivery'] = {
             'chapters': {p.relative_to(root).as_posix(): hashlib.sha256(raw).hexdigest()
                          for p, raw in sources.items()},
@@ -369,18 +379,38 @@ def main() -> int:
     build.add_argument("--opening-lead", choices=('', 'book', 'include', 'omit'), default='book')
     build.add_argument("--lead-binding", default='')
     build.add_argument("--lead-review", default='')
+    build.add_argument('--sections', choices=('', 'prepare', 'accept'), default='')
+    build.add_argument('--paid-cut', default='')
     prepare = sub.add_parser("prepare-lead")
     prepare.add_argument("--opening-lead", choices=('', 'book', 'include', 'omit'), default='book')
     review = sub.add_parser("prepare-lead-review")
+    delivery = sub.add_parser("check-delivery")
+    delivery.add_argument("--manifest", required=True)
     for command in (build, prepare, review):
         command.add_argument("--task-id", default=os.environ.get('TASK_ID', ''))
     args = parser.parse_args()
     root = Path.cwd().resolve()
     try:
         if args.command == "build":
+            # Older/native task clients omit empty optional values altogether.
+            # The host leaves these three placeholders literal in script argv.
+            if args.paid_cut == '{{paid_cut}}':
+                args.paid_cut = ''
+            if args.lead_binding == '{{opening_lead_binding}}':
+                args.lead_binding = ''
+            if args.lead_review == '{{opening_lead_review}}':
+                args.lead_review = ''
             report = build_manuscript(args.output, args.manifest, mode=args.opening_lead,
-                                      binding=args.lead_binding, task_id=args.task_id, lead_review=args.lead_review)
+                                      binding=args.lead_binding, task_id=args.task_id, lead_review=args.lead_review,
+                                      sections=args.sections, cut=args.paid_cut)
+            if args.sections == 'prepare':
+                for key in ('section_required', 'section_input', 'section_output'):
+                    print(f'<WF_VAR>{key}:{report.get(key, "no" if key == "section_required" else "")}</WF_VAR>')
             print(json.dumps(report, ensure_ascii=False))
+        elif args.command == 'check-delivery':
+            report = json.loads(_artifact_path(root, args.manifest).read_bytes())
+            if _project(root).get('mode') == 'short' or not delivery_matches(root, report):
+                raise ValueError('成品或作品类型发生变化，请重新导出')
         elif args.command == 'prepare-lead':
             prepared = prepare_lead(root, args.opening_lead, args.task_id)
             mode = 'no'

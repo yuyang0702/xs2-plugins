@@ -81,10 +81,10 @@ def references():
     return value
 
 
-def chapter_view(root, chapter, contract):
+def chapter_view(root, chapter, contract, *, include_chapter_instruction=True):
     state = safe(root, '.novel-project.json')
     values = read(state).get('values', {}) if state.is_file() else {}
-    if values.get('author_feedback_file'):
+    if include_chapter_instruction and values.get('author_feedback_file'):
         instruction = references().chapter_instruction(root, chapter, values)
         if instruction:
             contract = {**contract, 'chapter_instruction': instruction}

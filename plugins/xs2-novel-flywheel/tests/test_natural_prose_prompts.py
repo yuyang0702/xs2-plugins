@@ -74,9 +74,9 @@ def test_scene_opening_guidance_keeps_setup_separate_from_later_progress():
             else:
                 assert '自报姓名' in message
     polish = json.loads((RESOURCES / 'workflows/polish/definition.json').read_text(encoding='utf-8'))
-    prompts = {node['id']: node['first_message'] for node in polish['nodes']}
-    assert '留白、同句新增作用和符合人物的简短回应可以保留' in prompts['agent_sc']
-    assert '原措辞、对白、指令和事实可以原样保留' in prompts['agent_local_review']
+    nodes = {node['id']: node for node in polish['nodes']}
+    assert '留白、同句新增作用和符合人物的简短回应可以保留' in nodes['agent_sc']['first_message']
+    assert '原措辞、对白、指令和事实可以原样保留' in nodes['agent_local_review']['first_message']
 
 
 @pytest.fixture
@@ -123,9 +123,9 @@ def test_workflow_messages_do_not_restore_removed_expression_quotas(prompt_manag
 def test_runtime_roles_receive_attention_and_detail_selection_guidance(prompt_manager, agent):
     prompt = prompt_manager.get_prompt_text(agent)
     if agent in {'novel-single-writer', 'novel-multi-scene-writer'}:
-        assert prompt.count('【人物当下的声音与注意】') == 1
-        assert '遮住解释再读' in prompt and '操作清单' in prompt
-        assert '第一次出现也要核对' not in prompt
+        assert '记什么、略过什么' in prompt and '性情和当下处境' in prompt
+        assert '例行衔接和已经明白的事可以带过' in prompt
+        assert '慢场、铺陈、议论和有意反复按作品需要保留' in prompt
         return
     assert prompt.count('【人物注意力与留白】') == 1
     assert '此刻会注意什么' in prompt
@@ -307,8 +307,14 @@ def test_scene_voice_checks_reach_the_workflow_roles(monkeypatch, stage, node_id
             return templates[template]['sections']
 
     prompt = PromptBuilder(Resources()).build(agent, is_workflow=True, include_skills=False, include_rules=False)
-    assert prompt.count('【人物当下的声音与注意】') == 1
-    for phrase in ('遮住解释再读', '移到另一场', '接错话', '操作清单', '有意回环'):
+    if stage == 'mvp':
+        assert prompt.count('【叙述者的口气与人物的接话】') == 1
+        phrases = ('第一人称', '第三人称贴近人物', '全知叙述', '作者确定的文风',
+                   '对白从上一句', '彼此已经知道的多少', '有作用的点题和回环')
+    else:
+        assert prompt.count('【人物当下的声音与注意】') == 1
+        phrases = ('遮住解释再读', '移到另一场', '接错话', '操作清单', '有意回环')
+    for phrase in phrases:
         assert phrase in prompt
     if review:
         assert '引用实际承担意思的原文和被怀疑重复的原文' in prompt

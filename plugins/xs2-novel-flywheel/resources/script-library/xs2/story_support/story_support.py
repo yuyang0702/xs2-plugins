@@ -63,6 +63,14 @@ def chapter_views():
 
 
 @lru_cache(maxsize=1)
+def item_ledger():
+    spec = importlib.util.spec_from_file_location("story_item_ledger", HERE / "item_ledger.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@lru_cache(maxsize=1)
 def serial():
     spec = importlib.util.spec_from_file_location('story_serial', HERE / 'serial.py')
     module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
@@ -494,6 +502,7 @@ def context(root, chapter="0001", question="", scope="chapter", *, runtime=None,
             serial_state['entry']['world']={'temporal_status':'unverified'}
     return {"chapter": chapter, "scope": scope, "sources": entries, "adopted_plan": adopted_context,
             "serial":serial_state,
+            "items_before": item_ledger().opening_items(states, time_key) if not time_unverified else [],
             "memory": recalled,
             "state_text": upstream.story_state_text(upstream_state, mode="deep"),
             "world_current": ({'temporal_status':'unverified','scene_time_key':time_key,
@@ -755,6 +764,8 @@ def prepare_context(root, chapter, check=False, *, task_id=None, archive_observa
     text = "# 本章共同创作上下文\n\n## 当前创作契约\n" + priority
     text += "\n\n## 已确认的动态状态\n" + ctx["state_text"]
     text += "\n\n## 已确认的世界状态\n" + readable(ctx["world_current"])
+    if ctx["items_before"]:
+        text += "\n\n## 章首重要物品（沿用到有正文依据的变化）\n" + json.dumps(ctx["items_before"], ensure_ascii=False)
     serial_context, memory_context = ctx["serial"], recalled
     if use_chapter_views and not lean:
         redact = chapter_views().without_verification
@@ -1098,6 +1109,8 @@ def commit(root, chapter):
                                      '新增世界事实缺少真实正文依据，未更新确认档案。')
             facts.append({"description": item.get("fact", ""), "source_chapter": chapter, 'evidence': quote})
     world["facts"] = list({f["description"]: f for f in facts}.values())
+    items = item_ledger().apply_changes(previous.get("items", []), arb.get("item_changes", []), chapter,
+        lambda value, error: archive_evidence(value, body, paragraphs, error))
     authored = load(root, f"story/{chapter}/planned_world_state.json", {})
     if authored:
         world["作者规划的幕后演进（不等于角色已知）"] = authored
@@ -1105,6 +1118,7 @@ def commit(root, chapter):
     snapshot = {"version": 1, "archive_commit_id": commit_id, "task_id": source.get('task_id', ''), "chapter": chapter, "updated_at": now(), "body_sha256": source["body_sha256"],
                 "source_hashes": {p: h for p, h in source["source_hashes"].items() if not p.startswith('cache/')}, "characters": list(chars.values()), "world": world,
                 "indexes_before": indexes_before, "indexes": indexes,
+                "items": items,
                 "character_changes": changes, "story_changes": arb["story_confirmed"],
                 "memory_events": memory_events,
                 "serial_progress":serial_progress,
@@ -1118,6 +1132,8 @@ def commit(root, chapter):
     if old and old != snapshot:
         outputs[f"archive/history/{chapter}/{old['body_sha256'][:16]}-{journal.identity(old)[:12]}.json"] = old
     outputs[f"story/{chapter}/confirmed_state.md"] = f"# 第 {int(chapter)} 章结束后的确认状态\n\n" + readable({"人物状态": snapshot["characters"], "世界局势": world, "人物变化": changes})
+    if items:
+        outputs[f"story/{chapter}/confirmed_state.md"] += "\n\n## 章末重要物品\n\n" + item_ledger().state_markdown(items)
     states, stale = confirmed(root)
     # Earlier edits invalidate dependent snapshots through their source hashes.
     dependents = [s['chapter'] for s in states if target in s.get('source_hashes', {})]
@@ -1141,6 +1157,9 @@ def refresh_archive(root, _states=None, _write=None, _replacements=None):
     states, stale = confirmed(root) if _states is None else _states
     status = archive_status(root, (states, stale))
     write(root, "archive/current_status.json", status)
+    book = item_ledger().book_history(states)
+    write(root, "archive/item_ledger.json", book)
+    write(root, "meta/item_ledger.md", item_ledger().history_markdown(book))
     if serial().contract(root):
         target=str(int(states[-1]['chapter'])+1).zfill(4) if states else '0001'
         write(root,'planning/serial/status.json',serial().status(root,target,states=states))
@@ -1166,9 +1185,9 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("command", choices=["context", "begin-reader", "commit-reader", "begin-review",
         "validate-observation", "reuse-observation", "validate-cached-observation", "commit", "preflight",
-        "refresh", "recover", "abandon-commit", "recall", "impact", "serial"])
+        "refresh", "recover", "abandon-commit", "recall", "impact", "serial", "items"])
     parser.add_argument("--reference-planning", action="store_true")
-    parser.add_argument("--chapter", default="0001")
+    parser.add_argument("--chapter")
     parser.add_argument("--commit-id", default="")
     parser.add_argument('--query', default='')
     parser.add_argument('--serial-action',default='status',choices=['bootstrap','prepare','normalize','commit','approve','status'])
@@ -1182,6 +1201,22 @@ def main():
     parser.add_argument("--policy-alias", action="append", default=[])
     args = parser.parse_args()
     root = Path.cwd().resolve()
+    if args.command == "items":
+        archive_store().recover(root)
+        chapter = chapter_id(args.chapter) if args.chapter else None
+        states, stale = confirmed(root, before=int(chapter) + 1 if chapter else None)
+        if chapter:
+            state = next((row for row in states if row["chapter"] == chapter), {})
+        else:
+            state = states[-1] if states else {}
+        if "items" not in state:
+            raise ValueError("该章缺少有效的物品台账，请先完成章后归档。")
+        query = args.query.casefold().strip()
+        rows = [r for r in state["items"] if any(query in value.casefold()
+                for value in (r["id"], r["name"], *r["aliases"]))]
+        print(json.dumps({"chapter": state["chapter"], "items": rows, "stale_chapters": stale}, ensure_ascii=False, indent=2))
+        return
+    args.chapter = args.chapter or "0001"
     if args.command=='serial':
         serial().main([args.serial_action,'--chapter',args.chapter]);return
     if args.command in {'recall','impact'}:

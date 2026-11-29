@@ -410,9 +410,12 @@ def test_failed_expression_commit_resumes_with_same_audited_draft(tmp_path, monk
         params = node.get('node_params', {})
         if params.get('script_group') in ('xs2', 'nvl'):
             params['script_group'] = 'xs2-novel-flywheel-' + params['script_group']
+        if node.get('node_type')=='agent':
+            node['agent_type']='xs2-novel-flywheel-'+node['agent_type']
     state = {**project, 'automaticCheckpoint': checkpoint}
     options = checkpoint_module.options(tmp_path, state, definition, task)
-    assert options['selected_node_ids'] == checkpoint['selected_node_ids']
+    assert set(options['selected_node_ids']) == set(checkpoint['selected_node_ids']) | {
+        node['id'] for node in definition['nodes'] if 'continuity_' in node['id']}
     commit = next(node for node in definition['nodes'] if node['id']=='script_guard_expression_commit')
     commit['node_params']['script_group'] = 'some-other-xs2'
     with pytest.raises(ValueError, match='审稿恢复必须使用'):
@@ -509,7 +512,15 @@ def test_real_scheduler_orders_fact_then_expression_and_reaudits_replaced_candid
     class Agent(BaseNodePlugin):
         node_type='agent'
         async def execute(self,ctx):
-            key=ctx.node_def.id;calls.append(key);phase='expression' if 'expression' in key else 'facts'
+            key=ctx.node_def.id;calls.append(key)
+            if key=='agent_continuity_review':
+                packet=(tmp_path/ctx.parameter_values['continuity_review_input']).read_text(encoding='utf-8')
+                source=json.loads(packet.split('\n\n',1)[1])
+                return NodeResult(status='completed',outputs={'continuity_review_result':json.dumps({
+                    'sha256':source['sha256'],'redundancy_checked':True,'issues':[],
+                    'pair_checks':dict.fromkeys(source.get('待逐对核对',{}),'distinct')})})
+            assert key.startswith('agent_guard_')
+            phase='expression' if 'expression' in key else 'facts'
             if key.endswith('_repair'):
                 text=good
                 if retry and phase=='facts' and calls.count(key)==1:text=bad
@@ -527,10 +538,13 @@ def test_real_scheduler_orders_fact_then_expression_and_reaudits_replaced_candid
     class Script(BaseNodePlugin):
         node_type='script'
         async def execute(self,ctx):
-            if not ctx.node_def.id.startswith('script_guard_'):return NodeResult(status='completed')
             params=ctx.node_def.node_params
+            library=params.get('script_name')
+            if library not in ('draft_guard','manuscript_continuity'):return NodeResult(status='completed')
             args=[await resolve_placeholders(x,ctx.parameter_values,ctx.definition.variables,str(tmp_path)) for x in params['script_argv']]
-            p=subprocess.run([sys.executable,str(PLUGIN/'resources/script-library/xs2/draft_guard/draft_guard.py'),*args],cwd=tmp_path,capture_output=True,
+            stdin=ctx.parameter_values.get(params.get('script_stdin_variable',''))
+            p=subprocess.run([sys.executable,str(PLUGIN/'resources/script-library/xs2'/library/(library+'.py')),*args],cwd=tmp_path,capture_output=True,
+                input=stdin.encode('utf-8') if stdin is not None else None,
                 env={**os.environ,'TASK_ID':ctx.task_id,'PYTHONUTF8':'1','PYTHONIOENCODING':'utf-8'},creationflags=0x08000000 if sys.platform=='win32' else 0)
             reject=_parse_reject_upstream(p.stdout.decode('utf-8'))
             if reject:
@@ -554,8 +568,9 @@ def test_real_scheduler_orders_fact_then_expression_and_reaudits_replaced_candid
             if state.status=='retry_waiting':task.node_states[key]=activate_scheduled_retry(state)
     assert outcome=='completed'
     assert calls[0]=='agent_guard_facts_inspect'
-    assert calls[-1]==('agent_guard_expression_inspect' if retry else 'agent_guard_facts_inspect')
-    assert len(calls)==(6 if retry else 1)
+    assert calls[-2:]==[('agent_guard_expression_inspect' if retry else 'agent_guard_facts_inspect'),'agent_continuity_review']
+    assert len(calls)==(7 if retry else 2)
+    assert task.node_states['script_continuity_finish'].status=='completed'
     assert calls.count('agent_guard_facts_repair')==(2 if retry else 0)
     assert calls.count('agent_guard_facts_audit')==(2 if retry else 0)
     assert 'agent_guard_expression_repair' not in calls

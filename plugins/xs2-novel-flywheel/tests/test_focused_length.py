@@ -109,7 +109,8 @@ def test_real_engine_branch_executes_only_existing_selected_agents(tmp_path, mon
     async def run():
         return await engine._execute_plan_segment(definition=wf, task=task, execution_plan=wf.get_execution_plan(), disabled_ids=set(), shared_ws=tmp_path, parent_id='main', on_node_started=lambda state: None, needs_approval=False, run_record=WorkflowRunRecord(workflow_id=wf.workflow_id))
     assert asyncio.run(run()) == 'completed'
-    assert calls == agents
+    assert calls[:-2] == [*agents, 'agent_continuity_review']
+    assert sorted(calls[-2:]) == ['agent_blind_reader', 'agent_context_reader']
 
 
 def test_normal_scope_never_overrides_regular_editor_inputs(tmp_path):

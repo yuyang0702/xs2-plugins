@@ -4,6 +4,24 @@ import pytest
 from test_length_quality import policy
 
 
+def test_failed_task_retains_lease_until_replaced(tmp_path, monkeypatch):
+    p = policy()
+    guard = p.execution_guard()
+    lease = guard.claim(tmp_path, "book/manuscript", "wf/task-A", {"chapter":"0001"})
+    state = {"productionLaunchLease": {"lease":lease}}
+    task = {"task_id":"task-A","status":"failed"}
+    monkeypatch.setattr(p, "execution_guard", lambda: guard)
+    monkeypatch.setattr(guard, "release_launch", lambda *_: guard.release(tmp_path, lease))
+    monkeypatch.setattr(p, "_recovery_action", lambda *args, **kwargs: None)
+    assert p.recovery_action(state, "mvp", task, root=tmp_path) is None
+    assert guard.verify_claim(tmp_path, lease) == lease
+    monkeypatch.setattr(p, "_recovery_action", lambda *args, **kwargs: {"action":"advance","stage":"mvp"})
+    p.recovery_action(state, "mvp", task, root=tmp_path)
+    guard.claim(tmp_path, "book/manuscript", "wf/task-B", {"chapter":"0001"})
+    with pytest.raises(ValueError, match="LEASE"):
+        guard.verify_claim(tmp_path, lease)
+
+
 def test_prechecked_short_single_draft_still_advances_to_polish(tmp_path, monkeypatch):
     import hashlib
     import json

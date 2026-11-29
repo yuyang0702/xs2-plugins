@@ -29,6 +29,20 @@ def script(id,stage,command,chapter,node=None):
                        'script_type':'python','script_argv':argv,'timeout':30}}
 
 
+def wired_role_budgets(data, stage, chapter):
+    nodes = {node['id']: node for node in data['nodes']}
+    budgets = {}
+    for edge in data['edges']:
+        role = edge['target']
+        source = nodes.get(edge['source'], {})
+        params = source.get('node_params', {})
+        if (source.get('node_type') == 'script' and params.get('script_group') == 'xs2'
+                and params.get('script_name') == 'production_guard'
+                and params.get('script_argv') == ['budget', '--stage', stage, '--chapter', chapter, '--node', role]):
+            budgets[role] = source['id']
+    return budgets
+
+
 def edit_schema(schema):
     if isinstance(schema,dict):
         props=schema.get('properties',{})
@@ -101,9 +115,10 @@ def wire():
                 if edge['target']=='__end__':edge['target']='script_production_finish'
             data['nodes']=[script('script_production_start',stage,'start',chapter),*data['nodes'],script('script_production_finish',stage,'finish',chapter)]
             data['edges']+=[{'source':'__start__','target':'script_production_start'},{'source':'script_production_finish','target':'__end__'}]
+        budgets = wired_role_budgets(data, stage, chapter)
         for node in list(data['nodes']):
             if node['node_type']!='agent':continue
-            budget_id='script_budget_'+node['id']
+            budget_id = budgets.setdefault(node['id'], 'script_budget_' + node['id'])
             if budget_id not in ids:
                 for edge in data['edges']:
                     if edge['target']==node['id']:edge['target']=budget_id
@@ -148,11 +163,10 @@ def wire():
                 if '【定点补审】' not in node['first_message']:
                     node['first_message']='【定点补审】\n{{revision_review_repair}}\n若为空对象，执行完整独立复查；有targeted-report-repair-v1时，只重新判断allowed_fields并完整返回同一协议，其余字段逐字保留。不得自动改目标ID、编证据或把失败改通过；发现其他字段有实质错误时明确提出完整复审，程序会取消局部复用。\n'+node['first_message']
             if schema:edit_schema(node['node_params']['json_output_schema'])
-        agent_ids={n['id'] for n in data['nodes'] if n['node_type']=='agent'}
         for scheme in data.get('execution_schemes',[]):
             selected=scheme.get('selected_node_ids',[])
             if selected:
-                required=['script_production_start','script_production_finish',*['script_budget_'+n for n in selected if n in agent_ids]]
+                required=['script_production_start','script_production_finish',*[budgets[n] for n in selected if n in budgets]]
                 scheme['selected_node_ids']=list(dict.fromkeys([*required,*selected]))
         save(path,data);sync.sync_file(path,write=True)
 

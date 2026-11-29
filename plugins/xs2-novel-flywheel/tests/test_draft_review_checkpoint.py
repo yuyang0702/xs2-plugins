@@ -167,8 +167,12 @@ def test_review_seed_runs_actual_guards_then_si_conversion_and_render(tmp_path,m
     monkeypatch.setattr('sys.argv',['si','--input','cache/si/chapter.json']);si.main()
     renderer=guard.load('checkpoint_renderer',PLUGIN/'resources/script-library/nvl/local_archive/local_archive.py')
     monkeypatch.setattr('sys.argv',['archive','render','--inputs','cache/si/body.json','--outputs','story/0001/chapter.md']);renderer.main()
-    # This manually assembled receipt represents a task that predates the new gate.
-    historical={**definition,'nodes':[n for n in definition['nodes'] if 'continuity_' not in n['id']]}
+    # This receipt predates continuity and rendered directly to the formal chapter.
+    historical=copy.deepcopy(definition)
+    historical['nodes']=[n for n in historical['nodes'] if 'continuity_' not in n['id']]
+    legacy_nodes={n['id']:n for n in historical['nodes']}
+    legacy_nodes['script_production_start']['node_params']['script_argv'].remove('--chapter-handoff')
+    legacy_nodes['script_render_si']['node_params']['script_args']='render --inputs cache/si/body.json --outputs story/{{chapter_number}}/chapter.md'
     task={'task_id':'review-new','snapshot_definition':historical,'parameter_values':options['parameter_values'],
         'disabled_node_ids':[n['id'] for n in historical['nodes'] if n['id'] not in checkpoint['selected_node_ids']],
         'node_states':{key:{'status':'completed'} for key in checkpoint['selected_node_ids']}}
@@ -203,7 +207,8 @@ def test_native_selected_graph_replays_review_without_any_authoring_node(tmp_pat
         binding=tmp_path/'cache/draft-guard/task-guard/binding.json'
         save(binding,{**json.loads(binding.read_text(encoding='utf-8')),'inspect_first':True})
     state['automaticCheckpoint']=module.prepare_review(tmp_path,state,source,'0001')
-    options=module.options(tmp_path,state,raw,source);wf=WorkflowDef.from_dict(raw)
+    production=load('production')
+    options=production.checkpoint_options(tmp_path,state,'mvp',raw,source);wf=WorkflowDef.from_dict(raw)
     values=helper('driver').task_parameters(state,raw,load('production'),options)
     disabled=WorkflowManager._resolve_disabled_nodes(None,wf,selected_node_ids=options['selected_node_ids'])
     calls=[]
@@ -233,6 +238,16 @@ def test_native_selected_graph_replays_review_without_any_authoring_node(tmp_pat
         node_type='script'
         async def execute(self,ctx):
             node=ctx.node_def;params=node.node_params
+            # This in-memory engine has no native lease store. Exercise the same
+            # chapter handoff invoked under that lease by the start/finish nodes.
+            if node.id in ('script_production_start', 'script_production_finish'):
+                handoff=production.execution_guard().chapter_handoff()
+                if node.id=='script_production_start':
+                    handoff.start(tmp_path,'mvp','0001',ctx.task_id)
+                    _,folder=handoff.locations('0001',ctx.task_id)
+                    return NodeResult(status='completed',outputs={'handoff_writer_body':folder+'/writer.md'})
+                handoff.finish_writer(tmp_path,'0001',ctx.task_id)
+                return NodeResult(status='completed')
             if node.id.startswith('script_budget_') or node.id in ('sync_up_si','script_check_originality'):
                 return NodeResult(status='completed')
             args=params.get('script_argv')
@@ -262,3 +277,23 @@ def test_native_selected_graph_replays_review_without_any_authoring_node(tmp_pat
     assert calls[-1]=='agent_continuity_review'
     assert len(calls)==(2 if inspect_first else 5)
     module.verify(tmp_path,state,task.to_dict())
+    production.verify_completion(tmp_path,state,'mvp',task.to_dict())
+    current=copy.deepcopy(task.to_dict())
+    delivery=tmp_path/'cache/chapter-handoff/0001/review-graph/writer.md'
+    formal=tmp_path/'story/0001/chapter.md'
+    assert delivery.is_file() and not formal.exists()
+    formal.parent.mkdir(parents=True,exist_ok=True)
+    formal.write_bytes(delivery.read_bytes())
+    wrong=current['parameter_values']['handoff_writer_body'].replace('review-graph','other-task')
+    current['parameter_values']['handoff_writer_body']=wrong
+    with pytest.raises(ValueError,match='恢复交稿路径'):
+        module.verify(tmp_path,state,current)
+    delivery.write_text('后来编辑的交接稿。',encoding='utf-8')
+    with pytest.raises(ValueError,match='恢复渲染正文'):
+        module.verify(tmp_path,state,task.to_dict())
+    delivery.write_bytes(formal.read_bytes())
+    # The write receipt still matches. The full production entry must also check
+    # that this task's independent audit still matches the frozen receipt.
+    save(tmp_path/'cache/draft-guard/review-graph/expression-audit.json',{})
+    with pytest.raises(ValueError,match='最终核验凭据'):
+        production.verify_completion(tmp_path,state,'mvp',task.to_dict())

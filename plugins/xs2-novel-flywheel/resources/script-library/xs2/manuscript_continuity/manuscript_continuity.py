@@ -79,7 +79,7 @@ def manuscript(root, mode, chapter, staged):
     elif mode == "polish":
         path = quality.safe_path(root, staged)
     else:
-        path = quality.safe_path(root, f"story/{chapter}/chapter.md")
+        path = quality.safe_path(root, quality.work_body(root, chapter))
     raw = path.read_bytes().decode("utf8")
     return path, raw if mode == "focused" else json.loads(raw)["body"]
 
@@ -123,14 +123,18 @@ def repeat_pairs(body):
 def check_pairs(report, body):
     expected = set(repeat_pairs(body))
     decisions = report.get("pair_checks", {})
-    if not isinstance(decisions, dict) or set(decisions) != expected:
+    if not isinstance(decisions, dict):
         raise ValueError("请逐对核对本轮复述候选并填写 pair_checks")
+    received = {"/".join(sorted(key.split("/"))) for key in decisions}
+    canonical = {"/".join(sorted(key.split("/"))) for key in expected}
+    if received != canonical or len(decisions) != len(expected):
+        raise ValueError(f"请逐对核对本轮复述候选并填写 pair_checks。缺少：{sorted(canonical-received)}；额外：{sorted(received-canonical)}")
     repeated = {frozenset(item["id"] for item in issue["evidence"])
                 for issue in report["issues"] if issue["category"] == "redundancy"}
     for pair, decision in decisions.items():
         if decision not in ("distinct", "redundant") or (
                 decision == "redundant") != (frozenset(pair.split("/")) in repeated):
-            raise ValueError("逐对删重结论须与两处正文引文一致")
+            raise ValueError(f"逐对删重结论须与两处正文引文一致。请核对 {pair} 与 issues 的同组证据")
 
 
 def review_input(binding, body):
@@ -157,6 +161,12 @@ def prepare(root, folder, mode, chapter, staged):
                 context_quotes[f"c{len(context_quotes)+1:04d}"] = {"source": name, "text": row["text"]}
     binding = {"function_review": True, "dedup_review": True, "mode": mode, "chapter": chapter, "source": path.relative_to(root).as_posix(),
                "sha256": sha(body), "context": context, "context_quotes": context_quotes}
+    if mode == "polish":
+        policy = quality.resolve_length(root, chapter=chapter)
+        measure = quality.measurement(body.encode("utf8"), chapter, policy)
+        bounds = quality.required_bounds(policy)
+        if bounds and not quality.is_blocking(measure):
+            binding["removal_budget"] = measure["actual"] - bounds[0]
     saved = folder / "binding.json"
     if saved.is_file():
         previous = read(saved)
@@ -185,7 +195,10 @@ def prepare(root, folder, mode, chapter, staged):
                                   if row["start"] < end and start < row["end"]]
     save(folder / "binding.json", binding)
     quality.atomic_text(folder / "source.txt", body)
-    return {"continuity_review_input": prompt(root, folder, "review", REVIEW, review_input(binding, body))}
+    review = REVIEW
+    if "removal_budget" in binding:
+        review += f'本轮全文最多可净删 {binding["removal_budget"]} 实字。重复段中有独有动作、感受或水位变化时，只定位可独立删掉的复述。'
+    return {"continuity_review_input": prompt(root, folder, "review", review, review_input(binding, body))}
 
 
 class ReviewCorrection(ValueError):
@@ -274,6 +287,12 @@ def checked_report(report, body, binding):
     return issues
 
 
+def without_spans(text, spans):
+    for start, end in sorted(spans, reverse=True):
+        text = text[:start] + text[end:]
+    return text.strip()
+
+
 def select(root, folder, binding, original, report):
     issues = checked_report(report, original, binding)
     save(folder / "findings.json", report)
@@ -281,6 +300,15 @@ def select(root, folder, binding, original, report):
     if issues:
         ids = {item["target"] for item in issues}
         rows = numbered(original)
+        drops, _ = duplicate_spans(original, issues, binding)
+        other_targets = {item["target"] for item in issues if item["category"] != "redundancy"}
+        exact = {row["id"]: without_spans(row["text"], drops[row["id"]]) for row in rows
+                 if row["id"] in drops and row["id"] not in other_targets}
+        if "removal_budget" in binding:
+            removed = sum(quality.count_prose(row["text"]) - quality.count_prose(exact[row["id"]])
+                          for row in rows if row["id"] in exact)
+            if removed > binding["removal_budget"]:
+                raise ReviewCorrection(f'整体净删 {removed} 实字，超过可删的 {binding["removal_budget"]} 实字。请缩小到可单独删且不影响语法的复述。')
         neighbors = {offset for index, row in enumerate(rows) if row["id"] in ids
                      for offset in (index - 1, index, index + 1) if 0 <= offset < len(rows)}
         out["continuity_writer_input"] = prompt(
@@ -290,7 +318,8 @@ def select(root, folder, binding, original, report):
             "redundancy 只删除第一条引文，保留第二条及周围独有内容；整段冗余时 text 交空串。不要换句话再写回来。"
             "回复 JSON：{\"sha256\":\"输入哈希\",\"edits\":[{\"id\":\"目标编号\",\"text\":\"该段替换正文\"}]}。",
             {"sha256": binding["sha256"], "问题": issues, "目标": sorted(ids), "背景资料": binding["context"],
-             "相关段落": [rows[index] for index in sorted(neighbors)]},
+             "相关段落": [rows[index] for index in sorted(neighbors)],
+             **({"仅删引文后的目标段原文": exact} if exact else {})},
         )
     return out
 
@@ -320,10 +349,8 @@ def edited(body, issues, result):
         if key in changes and new == old:
             raise ValueError("写手保留了需要修复的原段")
         if key in drops:
-            trimmed = old
-            for start, end in sorted(drops[key], reverse=True):
-                trimmed = trimmed[:start] + trimmed[end:]
-            if key not in other and new != trimmed.strip():
+            trimmed = without_spans(old, drops[key])
+            if key not in other and new != trimmed:
                 raise ValueError("删重须只删除已定位的冗余引文")
             if key in other and any(new.count(old[a:b]) > trimmed.count(old[a:b]) for a,b in drops[key]):
                 raise ValueError("定点返修后仍有应删的引文")
@@ -339,7 +366,10 @@ def edited(body, issues, result):
 
 def candidate(root, folder, binding, original, report):
     issues = findings(read(folder / "findings.json"), original, binding["context_quotes"], check_dedup=binding.get("dedup_review", False), function_review=binding.get("function_review", False))
-    body = edited(original, issues, report)
+    try:
+        body = edited(original, issues, report)
+    except ValueError as exc:
+        raise ReviewCorrection(str(exc)) from exc
     protected = binding["context"]["本书约定"]["protected_phrases"]
     if any(body.count(phrase) < original.count(phrase) for phrase in protected):
         raise ValueError("连贯性补丁删去了作者指定保留的原文")
@@ -433,7 +463,8 @@ def main():
         if sha(original) != binding["sha256"]:
             raise ValueError("冻结的全文审稿底稿已变化")
         raw = sys.stdin.read().strip()
-        reviewer = {"select": "agent_continuity_review", "finish": "agent_continuity_verify"}.get(args.action)
+        reviewer = {"select": "agent_continuity_review", "candidate": "agent_continuity_writer",
+                    "finish": "agent_continuity_verify"}.get(args.action)
         try:
             try:
                 report = json.loads(raw) if raw else None
@@ -448,10 +479,11 @@ def main():
         except ReviewCorrection as exc:
             if not reviewer:
                 raise
-            reason = f"请审稿人在同一份正文上修正报告。{exc}"
+            reason = (f"请写手按原审稿意见重新提交补丁。{exc}" if args.action == "candidate"
+                      else f"请审稿人在同一份正文上修正报告。{exc}")
             # These agents read a file as their complete first message. Correct the
             # report against the same packet even after a process restart.
-            name = "review" if args.action == "select" else "verify"
+            name = {"select": "review", "candidate": "writer", "finish": "verify"}[args.action]
             instruction, raw_data = (folder / f"{name}.txt").read_text(encoding="utf8").split("\n\n", 1)
             data = json.loads(raw_data)
             data["本次报告待修正"] = reason

@@ -37,6 +37,7 @@ def test_focused_actual_user_message_is_isolated_and_has_body_once(tmp_path):
     call,node,values,wf=actual_message(tmp_path,state,outputs)
     prompt=call['task_description'];source=raw.decode('utf-8-sig').replace('\r\n','\n')
     assert prompt.count(source)==1
+    assert prompt.count('保留已经交付的事实。') == 1
     assert '再润色完整正文' not in prompt and '完整修订正文' not in prompt and '修改完整正文' not in prompt
     assert '片段' in prompt and '保留已经交付的事实' in prompt and '不得伪造署名' in prompt
     assert '未来计划不能当事实' not in prompt

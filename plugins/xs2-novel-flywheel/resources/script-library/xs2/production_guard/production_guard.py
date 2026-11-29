@@ -164,7 +164,7 @@ def classify(reason):
     if any(s in text for s in ('resource:','preflight:','dependency','漂移','filenotfound')):return 'installation'
     if any(s in text for s in ('lease:','来源哈希不匹配','来源已有变化','哈希不匹配','冻结资料已有变化','冻结原文已有变化')):return 'source'
     if any(s in text for s in ('context_budget:','上下文容量')):return 'budget'
-    if any(s in text for s in ('timeout','connection','tls','ssl','streaming chunk')):return 'transport'
+    if any(s in text for s in ('timeout','connection','tls','ssl','streaming chunk','供应商分组已暂停','请求中断，结果未确认')):return 'transport'
     if any(s in text for s in ('证据','引用','逐字','不在当前','目标id','编号')):return 'evidence'
     if any(s in text for s in ('precision_review_format:','json','协议','schema','格式','字段','须为')):return 'format'
     if 'content_length_conflict' in text:return 'scope'
@@ -221,10 +221,23 @@ def _charge_retry(db,scope,target,reason,source_key=None,kind='script'):
         previous=db.execute('SELECT sequence FROM logical_retry_observations WHERE source_key=?',(source_key,)).fetchone()
         if previous:return previous['sequence'],False
     category=classify(reason);fingerprint=digest([category,str(reason)])
+    if kind=='native_attempt' and scope.endswith('/local-revision') and category=='transport':
+        scope+='/transport'
     cursor=db.execute('INSERT INTO logical_retries(scope,target,category,fingerprint,reason,created_at) VALUES(?,?,?,?,?,?)',
                       (scope,target,category,fingerprint,str(reason),datetime.now(timezone.utc).isoformat()))
     if source_key:db.execute('INSERT INTO logical_retry_observations VALUES(?,?,?,?)',(source_key,scope,cursor.lastrowid,kind))
     return cursor.lastrowid,True
+
+
+def separate_writing_attempts(db, context):
+    """Preserve every historical attempt under the role that actually executed it."""
+    prefix = 'retry/' + context['intent_id'] + '/'
+    prior = prefix + 'scene-writing'
+    for target in ('agent_nw', 'agent_sw', 'agent_continuity_writer'):
+        scope = prefix + _logical_group(target)
+        db.execute('UPDATE logical_retries SET scope=? WHERE scope=? AND target=?', (scope, prior, target))
+        db.execute('UPDATE logical_retry_observations SET scope=? WHERE scope=? AND sequence IN '
+                   '(SELECT sequence FROM logical_retries WHERE scope=? AND target=?)', (scope, prior, scope, target))
 
 
 def _reconcile_native_failures(root,native,context):
@@ -233,6 +246,8 @@ def _reconcile_native_failures(root,native,context):
     agents={n['id'] for n in native.get('snapshot_definition',{}).get('nodes',[]) if n.get('node_type')=='agent'}
     with closing(_db(root)) as db, db:
         db.execute('BEGIN IMMEDIATE')
+        separate_writing_attempts(db,context)
+        separate_polish_interruptions(db,context)
         for node_id,node in native.get('node_states',{}).items():
             if node_id not in agents:continue
             history={r.get('attempt_number'):r for r in node.get('attempt_history',[]) if isinstance(r,dict)}
@@ -253,6 +268,18 @@ def _reconcile_native_failures(root,native,context):
                     'sequence':sequence,'scope':scope,'sdk_http_retry_observation':'unknown'})
         if incomplete:store()._event(db,'native_retry_coverage_incomplete',{'owner':owner,'nodes':incomplete})
     return incomplete
+
+
+def separate_polish_interruptions(db,context):
+    scope='retry/'+context['intent_id']+'/local-revision'
+    rows=db.execute('SELECT r.sequence,r.reason FROM logical_retries r JOIN logical_retry_observations o ON '
+                    'o.sequence=r.sequence WHERE r.scope=? AND o.kind=?',(scope,'native_attempt')).fetchall()
+    for row in rows:
+        if classify(row['reason'])!='transport':continue
+        next_scope=scope+'/transport'
+        db.execute('UPDATE logical_retries SET scope=?,category=?,fingerprint=? WHERE sequence=?',
+                   (next_scope,'transport',digest(['transport',row['reason']]),row['sequence']))
+        db.execute('UPDATE logical_retry_observations SET scope=? WHERE sequence=?',(next_scope,row['sequence']))
 
 
 def retry(root,scope,target,reason,total=4):
@@ -697,6 +724,16 @@ def release_launch(root,state,stage):
     return False
 
 
+def chapter_handoff():
+    return load('production_chapter_handoff', HERE/'console_service/chapter_handoff.py')
+
+
+def uses_handoff(native):
+    snapshot = native.get('snapshot_definition') or {}
+    start = next((node for node in snapshot.get('nodes', []) if node['id']=='script_production_start'), {})
+    return '--chapter-handoff' in start.get('node_params', {}).get('script_argv', [])
+
+
 def _finish(root,saved,native):
     manifest=saved['manifest']
     lease=saved['lease'];receipt={'task_id':manifest['task_id'],'workflow_id':manifest['workflow_id'],
@@ -710,6 +747,21 @@ def _finish(root,saved,native):
             events=db.execute("SELECT data FROM run_events WHERE kind='execution_complete'")
             if not any(json.loads(r['data'])==receipt for r in events):raise ValueError('LEASE: 已释放执行缺少本次完成凭据')
             return
+        if any(n['id'] == 'script_golden_gate' for n in native.get('snapshot_definition', {}).get('nodes', [])):
+            golden = load('finish_golden_three', HERE/'reader_review/golden_three.py')
+            golden.run(root, 'finish', manifest['chapter'], manifest['task_id'])
+        if manifest['stage'] in ('mvp','polish') and uses_handoff(native):
+            handoff = chapter_handoff()
+            completed = {key for key, state in native['node_states'].items() if state['status'] == 'completed'}
+            if manifest['stage'] == 'mvp':
+                if not {'script_si_post', 'script_render_si'}.issubset(completed):
+                    raise ValueError('本次写手交稿尚未完成渲染')
+                handoff.finish_writer(root, manifest['chapter'], manifest['task_id'])
+            else:
+                if ('script_reader_merge' not in completed or 'script_continuity_finish' not in completed
+                        or not completed.intersection({'script_local_commit','script_focused_commit'})):
+                    raise ValueError('本次润色、通读与独立审核尚未完成')
+                handoff.publish(root, manifest['chapter'], manifest['task_id'])
         record_reference_delivery(root,manifest['stage'],manifest['chapter'],manifest['task_id'],native)
         db.execute('UPDATE execution_intents SET active=0 WHERE scope=?',(lease['scope'],))
         store()._event(db,'execution_complete',receipt)
@@ -723,7 +775,11 @@ def record_reference_delivery(root, stage, chapter, task, native):
     relative = f'learning/context/{stage}.md'
     prepared = root / f'learning/receipts/{stage}.json'
     context = root / relative
-    body = root / f'story/{chapter}/chapter.md'
+    body_path = f'story/{chapter}/chapter.md'
+    if stage == 'mvp' and uses_handoff(native):
+        _, folder = chapter_handoff().locations(chapter, task)
+        body_path = f'{folder}/writer.md'
+    body = root / body_path
     if not all(path.is_file() and path.resolve().is_relative_to(root) for path in (prepared, context, body)):
         return
     receipt = _read(prepared)
@@ -736,7 +792,7 @@ def record_reference_delivery(root, stage, chapter, task, native):
             or effective.get('learning_context', relative) != relative
             or receipt.get('context_sha256') != context_sha):
         return
-    delivery = {**receipt, 'body_sha256': hashlib.sha256(body.read_bytes()).hexdigest()}
+    delivery = {**receipt, 'body_path': body_path, 'body_sha256': hashlib.sha256(body.read_bytes()).hexdigest()}
     target = f'learning/receipts/chapters/{chapter}/{stage}.json'
     store().atomic(root, target, json.dumps(delivery, ensure_ascii=False, indent=2) + '\n')
 
@@ -793,6 +849,8 @@ def request_budget(root,node_id):
         retry_scope='retry/'+retry_context['intent_id']+'/'+_logical_group(node_id)
         with closing(_db(root)) as db:
             prior=list(db.execute('SELECT * FROM logical_retries WHERE scope=?',(retry_scope,)))
+            transport=list(db.execute('SELECT * FROM logical_retries WHERE scope=?',(retry_scope+'/transport',)))
+        if _retry_stop(transport):raise ValueError('RETRY_STOP: transport interruption budget exhausted before paid call')
         if _retry_stop(prior):raise ValueError('RETRY_STOP: logical role-group failure budget exhausted before paid call')
     values=dict(native.get('parameter_values',{}));variables={v['key']:v for v in definition.get('variables',[])}
     parts={};missing=set();unknown=set();files={};optional_missing=[];errors=[];resolved={}
@@ -946,9 +1004,37 @@ def publication(root,db=None,proof=None):
 
 def main():
     p=argparse.ArgumentParser();p.add_argument('command',choices=('start','finish','budget'));p.add_argument('--stage',required=True);p.add_argument('--chapter',default='0001');p.add_argument('--node')
+    p.add_argument('--chapter-handoff',action='store_true')
     args=p.parse_args()
     if args.command=='budget':request_budget(Path.cwd(),args.node)
     else:run(Path.cwd(),args.stage,args.chapter,os.environ['TASK_ID'],os.environ['WORKFLOW_ID'],args.command=='finish')
+    if args.command == 'start' and args.chapter_handoff:
+        root = Path.cwd()
+        task = os.environ['TASK_ID']
+        with publication(root):
+            handoff = chapter_handoff()
+            def length_continuation(root, chapter, previous, reviewed):
+                prior = terminal_native_task(root, os.environ['WORKFLOW_ID'], previous)
+                if not prior or prior.get('status') not in ('failed','stopped'):
+                    return None
+                failed = prior['node_states'].get('script_local_candidate', {})
+                if not (root/'cache/local-revision'/previous/'source-binding.json').is_file():
+                    return None
+                local = load('length_continuation_local', Path(__file__).resolve().parents[1]/'local_revision/local_revision.py')
+                if any(state.get('status')=='failed' and '候选篇幅未达作者目标' in str(state.get('error'))
+                       for state in (failed,prior['node_states'].get('script_continuity_stage',{}))):
+                    return local.restore_length_candidate(root, chapter, prior, reviewed)
+                if failed.get('status')=='completed' and prior['node_states'].get('agent_blind_scene',{}).get('status')=='completed':
+                    return local.restore_editor_candidate(root, chapter, prior, reviewed)
+                return None
+            handoff.start(root, args.stage, args.chapter, task, length_continuation=length_continuation)
+            if args.stage == 'mvp':
+                _, folder = handoff.locations(args.chapter, task)
+                print(f'<WF_VAR>handoff_writer_body:{folder}/writer.md</WF_VAR>')
+            if args.stage == 'polish':
+                body = handoff.work_body(root, args.chapter)
+                print(f'<WF_VAR>handoff_body:{body}</WF_VAR>')
+                print(f'<WF_VAR>chapter_file:{body}</WF_VAR>')
     if args.command == 'start' and args.stage in ('character', 'story-plan', 'outline'):
         reference = f'learning/context/{args.stage}.md'
         if (Path.cwd() / reference).is_file():

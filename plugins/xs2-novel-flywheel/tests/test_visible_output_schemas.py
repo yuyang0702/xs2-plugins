@@ -13,6 +13,9 @@ def test_every_agent_validator_contract_is_visible_and_matches_its_prompt():
         for node in json.loads(file.read_text(encoding='utf-8'))['nodes']:
             schema=node.get('node_params',{}).get('json_output_schema')
             if node.get('node_type')!='agent' or not schema:continue
+            if node['id'].startswith('agent_continuity_') or node['id'] == 'agent_development_writer':
+                # A selected source would replace the entire rendered message, including its schema.
+                assert not node['node_params'].get('first_message_source_variable')
             blocks=BLOCK.findall(node.get('first_message',''))
             if len(blocks)!=1 or json.loads(blocks[0])!=schema:failures.append((file.parent.name,node['id']))
     assert not failures,failures
