@@ -1260,7 +1260,7 @@ def render_adopted_contexts():
 
 def render(scope, chapter=None):
     from reference_choices import (DIMENSION_NAMES, active_blueprint, chapter_selection, fingerprint,
-                                   mechanism_scopes, rhythm_note, rhythm_pattern, text)
+                                   library_opening, mechanism_scopes, rhythm_note, rhythm_pattern, text)
     lines = ["# 用户已选写法（创作参考）", "",
              "本页的蒸馏写法、风格、对白和冲突方法均按场景自选，可改用或略过。以作者明确要求、人物此刻的处境和声音、以及本书事实为准。",
              "未采用参考写法不构成缺陷。作者明确指定的全书风格和本章要求优先；现场也可另作更适合人物的表达。", ""]
@@ -1358,6 +1358,13 @@ def render(scope, chapter=None):
         if dialogue_receipt['applied']:
             writer_notes.append('\n'.join(dialogue_lines))
         has_reference = has_reference or bool(dialogue_receipt['applied'])
+    opening = library_opening(Path.cwd(), chapter) if scope in {'mvp', 'polish', 'post-hoc'} else {}
+    if opening:
+        has_reference = True
+        note = rhythm_note(opening['rhythm_pattern'], '')
+        lines.extend(['', '## 所选写法库对应章的开篇节奏', note])
+        if opening['candidate_id'] not in candidate_ids:
+            writer_notes.append('对应章的开篇节奏，按本书已有事件取舍。\n' + note)
     if not has_reference:
         lines.append("本阶段没有已选参考写法，按作者原创设定正常创作。")
     objectives=reading().for_book(Path.cwd()) if active and any(r.get('reading_objectives') for r in blueprint.get('mechanisms',[])) else None
@@ -1382,6 +1389,7 @@ def render(scope, chapter=None):
                                             "blueprint_sha256": active.get('blueprint_sha256'),
                                             "dialogue":dialogue_receipt, "chapter":chapter, "candidate_ids":candidate_ids,
                                             "rhythm_references": rhythm_references,
+                                            "library_opening": {k: v for k, v in opening.items() if k != 'rhythm_pattern'},
                                             "reference_ids": selected_ids, "selection_source": selection_source,
                                             "task_id": os.environ.get('TASK_ID', ''),
                                             "context_sha256": digest("\n".join(lines) + "\n")})

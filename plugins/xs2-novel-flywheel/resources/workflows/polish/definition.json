@@ -2417,7 +2417,7 @@
       "fail_auto_skip": false,
       "auto_retry_count": 0,
       "auto_retry_interval_seconds": 5,
-      "model_override": "lingsuan-google:gemini-4-carbon"
+      "model_override": "lingsuan-google:gemini-4-argon"
     },
     {
       "id": "script_zhuque_skip",

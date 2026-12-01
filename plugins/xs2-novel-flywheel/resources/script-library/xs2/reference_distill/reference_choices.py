@@ -184,6 +184,34 @@ def project_scope(root):
     return mode, values
 
 
+def selected_openings(root):
+    project = json.loads(read_book(root, '.novel-project.json') or '{}')
+    if project.get('mode') != 'serial':
+        return '', {}
+    refs = json.loads(read_book(root, 'learning/library_refs.json') or '{}')
+    library = refs.get('opening_library_id')
+    if library not in refs.get('items', []):
+        library = refs.get('active_library_id')
+    if not library or library not in refs.get('items', []):
+        return '', {}
+    data = json.loads(read_book(root, 'learning/candidates.json') or '{}')
+    return library, data.get('library_openings', {}).get(library, {})
+
+
+def library_opening(root, chapter):
+    if chapter not in ('0001', '0002', '0003'):
+        return {}
+    library, chapters = selected_openings(root)
+    entry = chapters.get(chapter)
+    return {**entry, 'library_id': library} if entry else {}
+
+
+def chapter_catalog(root, blueprint, mode):
+    if mode == 'serial_opening' and selected_openings(root)[1]:
+        return catalog(blueprint, 'serial_chapter')
+    return catalog(blueprint, mode)
+
+
 def chapter_instruction(root, chapter, values):
     feedback = values.get('author_feedback_file')
     if (not feedback or not chapter or chapter != str(values.get('chapter_number') or '0001').zfill(4)
@@ -205,7 +233,7 @@ def planner_options(root, signals, chapter=None):
     instruction = chapter_instruction(root, chapter, values)
     if instruction:
         author['chapter_instruction'] = instruction
-    options = catalog(blueprint, mode)
+    options = chapter_catalog(root, blueprint, mode)
     if len(options) > 18:
         options = [row for _, row in ranked(options, signals + '\n' + '\n'.join(map(str, author.values())))[:18]]
     return {'blueprint_sha256': active.get('blueprint_sha256'), 'author': author, 'options': options}
@@ -223,10 +251,11 @@ def chapter_selection(root, chapter, blueprint):
     if not re.fullmatch(r'\d{4}', chapter):
         raise ValueError('参考筛选需要四位章节编号')
     mode, values = project_scope(root)
-    options = catalog(blueprint, mode)
+    options = chapter_catalog(root, blueprint, mode)
     allowed = {row['id'] for row in options}
     plan = json.loads(read_book(root, f'planning/chapters/{chapter}.json') or '{}')
     if 'reference_ids' in plan:
+        allowed.update(row['id'] for row in catalog(blueprint, mode))
         return [key for key in plan['reference_ids'] if key in allowed], 'chapter_plan'
     section = chapter_section(read_book(root, 'outline/near_term_outline.md'), chapter)
     outline = json.loads(read_book(root, 'cache/no/near_term.json') or '{}')

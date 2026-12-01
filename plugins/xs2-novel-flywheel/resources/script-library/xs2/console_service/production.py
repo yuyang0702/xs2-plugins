@@ -849,7 +849,7 @@ def _is_body_writer(node, stage):
         if agent_type.endswith('novel-multi-scene-planner'):
             return False
         return identity in {'agent_sw', 'agent_nw', 'agent_dw', 'agent_aw', 'agent_tw', 'agent_iw', 'agent_dsw'}
-    return stage == 'polish' and identity in {'agent_pl', 'agent_pp'}
+    return stage == 'polish' and identity in {'agent_pl', 'agent_pp', 'agent_development_writer'}
 
 
 def model_overrides(state, definition, stage):
@@ -865,7 +865,6 @@ def model_overrides(state, definition, stage):
                 or '{{' in node.get('agent_type', '') or '{{' in (node.get('model_override') or '')):
             continue
         if identity == 'agent_zhuque_rounds' and stage == 'polish':
-            selected[identity] = 'lingsuan-google:gemini-4-carbon'
             continue
         if identity == 'agent_fragment_review' and not analysis:
             continue

@@ -126,3 +126,22 @@ def test_reference_distillation_runs_opening_reader_before_merging():
              'script_opening_validate', 'gw_opening_loop', 'script_merge_candidates']
     assert set(zip(route, route[1:])) <= edges
     assert '--require-opening' in nodes['script_merge_candidates']['node_params']['script_argv']
+
+
+def test_selected_library_opening_reaches_chapter_context_without_an_adopted_plan(tmp_path):
+    (tmp_path / 'learning').mkdir()
+    write(tmp_path, '.novel-project.json', {'mode': 'serial'})
+    row = {'candidate_id': 'pace-a', 'source_sha256': 'a' * 64, 'rhythm_pattern': PATTERN}
+    write(tmp_path, 'learning/candidates.json', {'library_openings': {'first': {'0001': row}}})
+    for library, chapter, expected in [('first', '0001', True), ('first', '0002', False),
+                                        ('first', '0004', False), ('second', '0001', False)]:
+        write(tmp_path, 'learning/library_refs.json', {'items': ['first', 'second'], 'active_library_id': library})
+        cli(tmp_path, 'prepare-context', '--scope', 'mvp', '--chapter', chapter)
+        context = (tmp_path / 'learning/context/mvp.md').read_text(encoding='utf-8')
+        assert (PATTERN['reader_expectation'] in context) == expected
+        receipt = read(tmp_path, 'learning/receipts/mvp.json')
+        assert bool(receipt.get('library_opening')) == expected
+    write(tmp_path, 'learning/library_refs.json', {'items': ['first', 'second'], 'active_library_id': 'second',
+                                                   'opening_library_id': 'first'})
+    cli(tmp_path, 'prepare-context', '--scope', 'polish', '--chapter', '0001')
+    assert read(tmp_path, 'learning/receipts/polish.json')['library_opening']['library_id'] == 'first'

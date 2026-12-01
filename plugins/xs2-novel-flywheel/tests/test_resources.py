@@ -271,7 +271,7 @@ def test_agents_inherit_core_main_model() -> None:
         for node in definition.get("nodes", []):
             if node.get("node_type") == "agent" and node.get("model_override"):
                 overrides[(definition["workflow_id"], node["id"])] = node["model_override"]
-    assert overrides == {("polish", "agent_zhuque_rounds"): "lingsuan-google:gemini-4-carbon"}
+    assert overrides == {("polish", "agent_zhuque_rounds"): "lingsuan-google:gemini-4-argon"}
 
 
 def test_workflow_agents_do_not_define_model_budgets() -> None:
