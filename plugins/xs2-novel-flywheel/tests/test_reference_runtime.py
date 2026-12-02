@@ -5,6 +5,7 @@ import subprocess
 import sys
 import shutil
 import shlex
+import random
 
 ROOT = Path(__file__).resolve().parents[1] / 'resources'
 SCRIPT = ROOT / 'script-library/xs2/reference_intelligence_helper/reference_intelligence_helper.py'
@@ -125,3 +126,36 @@ def test_existing_monitor_runs_against_actual_source_text(tmp_path):
     report = json.loads(result.stdout)
     assert report['status'] == 'checked'
     assert report['originality_report']['total_warnings'] > 0
+
+
+def test_lexical_warnings_match_exhaustive_windows_including_ties_and_boundaries(monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPT.parent))
+    from reference_intelligence.originality_monitor import OriginalityMonitor
+
+    def exhaustive(draft, reference):
+        width = min(50, len(draft), len(reference))
+        best = 0
+        winner = ''
+        for i in range(len(draft) - width + 1):
+            for j in range(len(reference) - width + 1):
+                segment = reference[j:j+width]
+                score = sum(a == b for a, b in zip(draft[i:i+width], segment))
+                if score > best:
+                    best, winner = score, segment
+        return best / width, winner
+
+    rng = random.Random(123)
+    long = ''.join(rng.choice('快乐世界😀xyz') for _ in range(62))
+    references = [long, 'z' * 50, 'aXcZbcd', 'aXcZbcd']
+    drafts = [long[12:], 'zz', 'abcd', '春', 'z' * 7 + 'a' * 43,
+              ''.join('春' if i % 4 == 0 else c for i, c in enumerate(long[:50]))]
+    monitor = OriginalityMonitor(lambda _: {'candidates': [
+        {'evidence': {'raw_text': s}} for s in references]})
+    for threshold in (0, 0.14, 0.5, 0.74, 0.75, 1):
+        report = monitor.check_full_chapter('\n\n'.join(drafts), threshold)
+        expected = [[result for ref in references if (result := exhaustive(draft, ref))[0] >= threshold]
+                    for draft in drafts]
+        actual = [(w['similarity_score'], w['similar_segment']) for w in report['warnings']]
+        assert actual == [(score, segment + '...') for group in expected for score, segment in group]
+        assert [p['max_similarity'] for p in report['paragraph_scores']] == [
+            max((score for score, _ in group), default=0) for group in expected]

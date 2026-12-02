@@ -423,6 +423,12 @@ def _writer_brief(plan, rehearsals, opening_context):
                 value = _without_clauses(value, repeated, complete_sentences=True)
             if value:
                 view[label] = value
+        choices = scene.get('motivation_check', {}).get('choices', [])
+        if choices:
+            view['人物选择依据'] = [
+                {'人物': item['actor'], '此刻想要': item['current_goal'], '当时的触发': item['trigger'], '选择': item['choice']}
+                for item in choices
+            ]
         view.update(opening_context.get(scene_id, {}))
         reaction = reactions.get(scene_id)
         if reaction:

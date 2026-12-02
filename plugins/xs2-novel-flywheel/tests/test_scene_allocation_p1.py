@@ -260,11 +260,16 @@ def test_real_scheduler_runs_only_planned_scenes_with_actual_allocation_clis(tmp
                 source=json.loads(packet.split('\n\n',1)[1])
                 body=m.read_json(tmp_path/'cache/si/chapter.json')['body']
                 assert source['sha256']==hashlib.sha256(body.encode()).hexdigest()
-                report={'sha256':source['sha256'],'redundancy_checked':True,'issues':[],
+                report={'sha256':source['sha256'],'redundancy_checked':True,'pacing_observations':[],'issues':[],
                         'pair_checks':dict.fromkeys(source.get('待逐对核对',{}),'distinct')}
                 return NodeResult(status='completed',outputs={'continuity_review_result':json.dumps(report)})
             if ctx.node_def.id=='agent_nw':
                 sequence=plan(count)
+                for row in sequence['scenes']:
+                    row['motivation_check'] = {'choices': [
+                        {'actor': '阿杏', 'current_goal': '救下柜台', 'trigger': row['entry'],
+                         'choice': row['turn'], 'basis': 'inferred', 'evidence': row['entry']}],
+                        'no_choice_reason': ''}
                 sequence['scenes'][-1]['rehearsal_cast']=['阿杏','掌柜']
                 m.save_json(directory/'plan.json',sequence)
             elif ctx.node_def.id in m.WRITERS:

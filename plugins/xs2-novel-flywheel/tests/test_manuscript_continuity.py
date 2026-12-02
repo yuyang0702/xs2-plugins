@@ -67,9 +67,9 @@ def test_read_repair_read_requires_bound_exact_evidence_and_preserves_other_para
              "evidence": [{"id": "p0001", "quote": setup}, {"id": "p0003", "quote": contradiction}]}
     with pytest.raises(ValueError, match="证据与正文不符"):
         gate.select(tmp_path, folder, binding, before,
-                    {"sha256": digest, "redundancy_checked": True, "pair_checks": dict.fromkeys(gate.repeat_pairs(before), "distinct"), "issues": [issue | {
+                    {"sha256": digest, "redundancy_checked": True, "pacing_observations": [], "pair_checks": dict.fromkeys(gate.repeat_pairs(before), "distinct"), "issues": [issue | {
                         "evidence": [issue["evidence"][0], {"id": "p0003", "quote": "不存在"}]}]})
-    result = gate.select(tmp_path, folder, binding, before, {"sha256": digest, "redundancy_checked": True, "pair_checks": dict.fromkeys(gate.repeat_pairs(before), "distinct"), "issues": [issue]})
+    result = gate.select(tmp_path, folder, binding, before, {"sha256": digest, "redundancy_checked": True, "pacing_observations": [], "pair_checks": dict.fromkeys(gate.repeat_pairs(before), "distinct"), "issues": [issue]})
     assert result["continuity_needs_repair"] == "yes"
     with pytest.raises(ValueError, match="只"):
         gate.candidate(tmp_path, folder, binding, before,
@@ -83,12 +83,38 @@ def test_read_repair_read_requires_bound_exact_evidence_and_preserves_other_para
     text = (tmp_path / verify["continuity_verify_input"]).read_text(encoding="utf8")
     assert all(item in text for item in (setup, correction, "有人把钥匙留在窗边。"))
     with pytest.raises(ValueError, match="未绑定当前合稿"):
-        gate.finish(tmp_path, folder, binding, before, {"sha256": digest, "redundancy_checked": True, "pair_checks": dict.fromkeys(gate.repeat_pairs(before), "distinct"), "issues": []}, "task-test", "")
+        gate.finish(tmp_path, folder, binding, before, {"sha256": digest, "redundancy_checked": True, "pacing_observations": [], "pair_checks": dict.fromkeys(gate.repeat_pairs(before), "distinct"), "issues": []}, "task-test", "")
     assert gate.read(path)["body"] == before
-    args = (tmp_path, folder, binding, before, {"sha256": gate.sha(updated), "redundancy_checked": True, "pair_checks": dict.fromkeys(gate.repeat_pairs(updated), "distinct"), "issues": []}, "task-test", "")
+    args = (tmp_path, folder, binding, before, {"sha256": gate.sha(updated), "redundancy_checked": True, "pacing_observations": [], "pair_checks": dict.fromkeys(gate.repeat_pairs(updated), "distinct"), "issues": []}, "task-test", "")
     gate.finish(*args)
     gate.finish(*args)  # Resume a completed publication without rewriting or losing the proof.
     assert gate.read(path)["body"] == updated
+
+
+def test_draft_pacing_report_is_grounded_and_does_not_order_a_shorter_chapter(gate, tmp_path):
+    body = "她推门时，铃响了。\n\n他低头理好衣领，又理了一遍。\n\n门里传来她自己的回答。"
+    staged = tmp_path / "cache/si/chapter.json"
+    gate.save(staged, {"body": body})
+    folder = gate.task_folder(tmp_path, "draft-pace")
+    output = gate.prepare(tmp_path, folder, "draft", "0017", "")
+    prompt = (tmp_path / output["continuity_review_input"]).read_text(encoding="utf8")
+    assert "不要求减少整章字数" in prompt
+    assert "拿掉这句，读者会失去什么" in prompt
+    binding = gate.read(folder / "binding.json")
+    report = {"sha256": gate.sha(body), "redundancy_checked": True, "issues": [],
+              "pair_checks": dict.fromkeys(gate.repeat_pairs(body), "distinct")}
+    with pytest.raises(gate.ReviewCorrection, match="缺少本章阅读节奏"):
+        gate.select(tmp_path, folder, binding, body, report)
+    note = {"id": "p0002", "quote": "又理了一遍", "expectation": "门里会不会有人应声",
+            "reason": "第二次整理衣领没有改变门口的处境，隔开了来人和回答"}
+    report["pacing_observations"] = [dict(note, id="p0001")]
+    with pytest.raises(gate.ReviewCorrection, match="逐字引文"):
+        gate.select(tmp_path, folder, binding, body, report)
+    report["pacing_observations"] = [note]
+    assert gate.select(tmp_path, folder, binding, body, report)["continuity_needs_repair"] == "no"
+    gate.finish(tmp_path, folder, binding, body, None, "draft-pace", "")
+    assert gate.read(folder / "receipt.json")["pacing_observations"] == [note]
+    assert gate.read(staged)["body"] == body
 
 
 def test_clean_polish_keeps_exact_manuscript_and_binds_whole_text_input(gate, tmp_path):
@@ -99,7 +125,7 @@ def test_clean_polish_keeps_exact_manuscript_and_binds_whole_text_input(gate, tm
     folder = gate.task_folder(tmp_path, "task-polish")
     gate.prepare(tmp_path, folder, "polish", "0001", staged)
     binding = gate.read(folder / "binding.json")
-    assert gate.select(tmp_path, folder, binding, body, {"sha256": gate.sha(body), "redundancy_checked": True, "issues": []}) == {
+    assert gate.select(tmp_path, folder, binding, body, {"sha256": gate.sha(body), "redundancy_checked": True, "pacing_observations": [], "issues": []}) == {
         "continuity_needs_repair": "no"
     }
     out = gate.finish(tmp_path, folder, binding, body, None, "task-polish", "")
@@ -135,11 +161,11 @@ def test_event_retelling_keeps_revised_sentence_and_drops_only_old_evidence(gate
     assert gate.repeat_pairs(before) == ["p0001/p0002"]
     with pytest.raises(ValueError, match="逐对核对"):
         gate.select(tmp_path, folder, binding, before,
-                    {"sha256": gate.sha(before), "redundancy_checked": True, "issues": []})
+                    {"sha256": gate.sha(before), "redundancy_checked": True, "pacing_observations": [], "issues": []})
     drop, keep = {"id": "p0002", "quote": old}, {"id": "p0001", "quote": retained}
     issue = {"category": "redundancy", "target": "p0002", "problem": "收到的是同一张照片",
              "evidence": [drop, keep], "function_check": {"shared_function": "交代收到照片的日期", "loses_function": False}}
-    report = {"sha256": gate.sha(before), "redundancy_checked": True, "pair_checks": dict.fromkeys(gate.repeat_pairs(before), "redundant"), "issues": [issue]}
+    report = {"sha256": gate.sha(before), "redundancy_checked": True, "pacing_observations": [], "pair_checks": dict.fromkeys(gate.repeat_pairs(before), "redundant"), "issues": [issue]}
     with pytest.raises(ValueError, match="保留本轮"):
         gate.select(tmp_path, folder, binding, before, dict(report, issues=[
             dict(issue, target="p0001", evidence=[keep, drop])]))
@@ -151,7 +177,7 @@ def test_event_retelling_keeps_revised_sentence_and_drops_only_old_evidence(gate
         gate.candidate(tmp_path, folder, binding, before, proposal("次日我收到了那张相片。"))
     gate.candidate(tmp_path, folder, binding, before, proposal(""))
     after = retained + "\r\n\r\n我关了灯。\r\n"
-    gate.finish(tmp_path, folder, binding, before, {"sha256": gate.sha(after), "redundancy_checked": True, "issues": []}, "test", "")
+    gate.finish(tmp_path, folder, binding, before, {"sha256": gate.sha(after), "redundancy_checked": True, "pacing_observations": [], "issues": []}, "test", "")
     assert gate.manuscript(tmp_path, mode, "0001", staged)[1] == after
 
 
@@ -183,7 +209,7 @@ def test_invalid_citation_returns_to_same_reader_without_touching_text(gate, tmp
     binding = gate.read(folder / "binding.json")
     issue = {"category": "rules", "target": "p0002", "problem": "夜间无法按规定领证",
              "evidence": [{"id": "p0001", "quote": "白天开放"}, {"id": "p0002", "quote": "午夜"}]}
-    report = {"sha256": gate.sha(original), "issues": [issue], "redundancy_checked": True}
+    report = {"sha256": gate.sha(original), "issues": [issue], "redundancy_checked": True, "pacing_observations": []}
     if phase == "finish":
         gate.select(tmp_path, folder, binding, original, report)
         gate.candidate(tmp_path, folder, binding, original, {"sha256": gate.sha(original), "edits": [
@@ -214,7 +240,7 @@ def test_recurring_line_with_changed_emotional_function_is_retained(gate, tmp_pa
     gate.prepare(tmp_path, folder, "draft", "0001", "")
     binding = gate.read(folder / "binding.json")
     checks = dict.fromkeys(gate.repeat_pairs(body), "distinct")
-    clean = {"sha256": gate.sha(body), "redundancy_checked": True, "pair_checks": checks, "issues": []}
+    clean = {"sha256": gate.sha(body), "redundancy_checked": True, "pacing_observations": [], "pair_checks": checks, "issues": []}
     issue = {"category": "redundancy", "target": "p0001", "problem": "同一句话",
              "function_check": {"shared_function": "嘱咐对方", "loses_function": True},
              "evidence": [{"id": key, "quote": "早点回来"} for key in ("p0001", "p0002")]}

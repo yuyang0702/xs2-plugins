@@ -60,6 +60,66 @@ def test_returned_length_repair_keeps_partial_edits_for_next_writer(tmp_path):
     assert context['length']['status']=='pass' and len(context['edits'])==2
 
 
+@pytest.fixture
+def chapter_length_review(tmp_path):
+    m, _ = setup(tmp_path)
+    handoff = m.quality.handoff()
+    handoff.start(tmp_path, 'polish', '0001', 'prior')
+    handoff.start(tmp_path, 'polish', '0001', 'resumed', length_continuation=lambda root, chapter, prior, file:
+                  (file.read_bytes().decode(), {'actual': m.quality.count_prose(BODY)}))
+    out = m.prepare(tmp_path, '0001', 'resumed', '10-14', scoped_review=True)
+    m.writer_input(tmp_path, out['revision_dir'], 'cache/sc/critique.json')
+    edits = patch(m, out, tmp_path, '略。')['edits']
+    report = json.loads(scoped_report(m, tmp_path, out, edits))
+    context = m.read(tmp_path / out['revision_review_input'])
+    goal, = context['goals']
+    assert goal['source'] == 'length_check' and not goal['excerpts']
+    report['issue_outcomes'] = [{'id': goal['id'], 'status': 'resolved', 'reason': '整稿已进入范围。',
+                                 'excerpts': ['略。']}]
+    return m, context, report
+
+
+@pytest.mark.parametrize('status', ['resolved', 'keep'])
+def test_whole_chapter_length_accepts_a_measured_edit_outside_first_paragraph(chapter_length_review, status):
+    m, context, report = chapter_length_review
+    report['issue_outcomes'][0]['status'] = status
+    result = m.scoped_assessment(report, context)
+    assert not result['open'] and not result['hard']
+    binding = {'body_sha256': context['source_sha256'], 'chapter_number': '0001', 'bounds': [10, 14]}
+    assert m.scoped_publication(context, result, binding)[0]['candidate'] == context['candidate']
+
+
+@pytest.mark.parametrize('bounds', [(1, 4), (100, 120)])
+def test_global_length_goal_still_blocks_outside_actual_range(chapter_length_review, bounds):
+    m, context, report = chapter_length_review
+    context['length'] = m.quality.measurement(context['candidate'].encode(), '0001', bounds)
+    assert m.scoped_assessment(report, context)['hard']
+
+
+def test_global_length_result_cannot_be_reused_for_another_body_or_author_goal(chapter_length_review):
+    m, context, report = chapter_length_review
+    stale = {**context['length'], 'body_sha256': context['source_sha256']}
+    with pytest.raises(ValueError, match='实测'):
+        m.scoped_assessment(report, {**context, 'length': stale})
+    report['issue_outcomes'][0]['status'] = 'keep'
+    context['goals'][0]['source'] = 'explicit_author'
+    assert m.scoped_assessment(report, context)['hard']
+
+
+def test_native_length_checks_the_enforced_range_and_the_published_subset(chapter_length_review):
+    m, context, report = chapter_length_review
+    policy = {'ownership': 'planner', 'bounds': [50, 80], 'hard_bounds': [10, 14]}
+    context['length'] = m.quality.measurement(context['candidate'].encode(), '0001', policy)
+    assert context['length']['status'] == 'short' and not context['length']['blocking']
+    result = m.scoped_assessment(report, context)
+    assert not result['hard']
+    result['blocked'] = {0}
+    binding = {'chapter_number': '0001', 'body_sha256': context['source_sha256'],
+               'bounds': [50, 80], 'target_policy': policy}
+    publication, reasons = m.scoped_publication(context, result, binding)
+    assert publication is None and '最终正文仍须满足明确篇幅' in reasons[0]
+
+
 @pytest.mark.parametrize('newline',['\n','\r\n'])
 def test_development_continues_saved_text_and_rechecks_receipt(tmp_path,newline):
     m=module()

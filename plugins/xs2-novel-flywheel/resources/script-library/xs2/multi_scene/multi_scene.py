@@ -155,6 +155,36 @@ def validate_plan(data):
     allocation_policy.validate_plan(data)
 
 
+def validate_motives(scenes, sources):
+    earlier = []
+    for scene in scenes:
+        label = f"第{scene['id']}场人物动机"
+        check = scene.get('motivation_check')
+        if not isinstance(check, dict) or not isinstance(check.get('choices'), list):
+            raise ValueError(f'{label}缺少核对记录。请核对关键选择，在交给写手前修正场景卡。')
+        choices = check['choices']
+        reason = check.get('no_choice_reason')
+        if not isinstance(reason, str) or bool(reason.strip()) == bool(choices):
+            raise ValueError(f'{label}须列出关键选择；若只有观察、被动遭遇或过渡，请说明本场为何没有主动选择。')
+        available = earlier + [scene[key] for key in ('entry', 'knowledge', 'turn')]
+        for decision in choices:
+            fields = ('actor', 'current_goal', 'trigger', 'choice', 'evidence')
+            if not isinstance(decision, dict) or any(
+                    not isinstance(decision.get(key), str) or not decision[key].strip() for key in fields):
+                raise ValueError(f'{label}须交代谁想达到什么目的、此时知道或遭遇什么、由此作何选择，以及依据。')
+            basis, evidence = decision.get('basis'), decision['evidence'].strip()
+            if basis == 'documented':
+                if not continuity_policy.supports_motive_evidence(evidence, sources):
+                    raise ValueError(f'{label}中{decision["actor"]}的资料依据无效。请摘录一段连续原文，'
+                                     '或只列冻结资料中存在的 @Q 编号，多个编号用分号隔开。')
+            elif basis == 'inferred':
+                if not any(evidence in text for text in available):
+                    raise ValueError(f'{label}中{decision["actor"]}的推断缺少当时可知的具体依据。请摘录本场入场、所知、变化或此前场景的原句。')
+            else:
+                raise ValueError(f'{label}的依据须区分已有资料（documented）和现场推断（inferred）。')
+        earlier.extend(scene[key] for key in ('entry', 'turn', 'knowledge', 'exit'))
+
+
 def read_json(path):
     return json.loads(path.read_text(encoding='utf-8-sig'))
 
@@ -351,6 +381,7 @@ def main():
     parser.add_argument('--chapter')
     parser.add_argument('--policy-runtime',default='')
     parser.add_argument('--advisory-length',action='store_true')
+    parser.add_argument('--check-motives', action='store_true')
     args = parser.parse_args()
     if args.advisory_length and not args.target.strip():
         args.target = length.DEFAULT_PLANNING_TARGET
@@ -429,6 +460,8 @@ def main():
             raw_plan = read_json(plan_file)
             plan = raw_plan
             validate_plan(plan)
+            if args.check_motives:
+                validate_motives(plan['scenes'], sources)
             roster_file = directory / 'rehearsal-roster.json'
             if roster_file.is_file():
                 roster = set(read_json(roster_file))
@@ -440,7 +473,7 @@ def main():
                 continuity_policy.validate_contract(plan['continuity'],sources,len(plan['scenes']))
         except ValueError as exc:
             from html import escape
-            retry('agent_nw', '[scene_plan] 返回有效场景卡及有资料原文支持、金额与余款可复算的continuity契约。'+escape(str(exc),quote=False))
+            retry('agent_nw', '[scene_plan] 请按下列原因修正场景卡后重新交付。'+escape(str(exc),quote=False))
             return
         allocation_file = directory / 'allocation.json'
         if plan != raw_plan:

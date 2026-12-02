@@ -157,7 +157,7 @@ def _addition_refs(root, chapter, raw, contract_sha):
             for row in current[first:last]]
 
 
-def prepare(root, chapter, task_id,parallel=False,*,protocol=1):
+def prepare(root, chapter, task_id,parallel=False,*,protocol=1, pacing_review=False):
     chapter = quality().chapter_number(chapter)
     if not re.fullmatch(r'[A-Za-z0-9_-]{1,100}', task_id):
         raise ValueError('独立审稿缺少有效任务编号')
@@ -195,6 +195,13 @@ def prepare(root, chapter, task_id,parallel=False,*,protocol=1):
                'revision_context_digest':_digest(json.dumps(context,ensure_ascii=False,sort_keys=True).encode())}
     if parallel:binding.update(schema=2,parallel_required=True)
     binding_path = _path(root, outputs['reader_review_binding'])
+    # Retried tasks keep the contract originally frozen for this manuscript.
+    if binding_path.is_file():
+        pacing_review = _load(binding_path).get('pacing_review', False)
+    if pacing_review:
+        if protocol != 2:
+            raise ValueError('节奏审读需要带定位证据的并行盲读协议')
+        binding['pacing_review'] = True
     if protocol == 2:
         outputs.update(reader_fact_sources=folder+'/fact-sources.json', reader_fact_conflicts=folder+'/fact-conflicts.json')
         if not binding_path.exists() or _load(binding_path).get('compact_fact_sources'):
@@ -728,6 +735,24 @@ def validate_blind(report, body,reading_contract=None):
     return result
 
 
+def validate_pacing_review(report):
+    pacing = report.get('pacing_review')
+    if not isinstance(pacing, dict) or not isinstance(pacing.get('findings'), list):
+        raise ValueError('请填写 pacing_review 的读感和 findings；没有实质拖沓时交空数组。')
+    _text(pacing, ['assessment'])
+    issues = {i['id']: i for i in report['issues']}
+    seen = set()
+    for item in pacing['findings']:
+        if not isinstance(item, dict) or item.get('kind') not in ('repeated_description', 'delayed_progress'):
+            raise ValueError('节奏问题须标明重复描写或停滞段落。')
+        key = item.get('issue_id')
+        issue = issues.get(key) if isinstance(key, str) else None
+        if (not issue or key in seen or issue['kind'] != 'expression'
+                or issue.get('actionability') != 'targeted'):
+            raise ValueError('节奏问题须引用本章已定位的表达问题编号，单项不要重复登记。')
+        seen.add(key)
+
+
 def commit_blind(root, binding_path, expected_sha):
     binding, body = _bound(root, binding_path, expected_sha)
     try:
@@ -736,6 +761,8 @@ def commit_blind(root, binding_path, expected_sha):
         raw = _load(_path(root, binding['outputs']['reader_blind_raw_path']))
         if binding.get('reader_protocol') == 2:
             report = _validate_blind_v2(raw, body, public, frozen.get('new_passage_refs', []))
+            if binding.get('pacing_review'):
+                validate_pacing_review(report)
         else:
             _validate_expression_dimensions(raw)
             report = validate_blind(raw, body,public)
@@ -1001,6 +1028,7 @@ def main():
     parser.add_argument('--context-sha',default='')
     parser.add_argument('--context',default='cache/story-support/context.md')
     parser.add_argument('--parallel',action='store_true')
+    parser.add_argument('--pacing-review', action='store_true')
     parser.add_argument('--protocol', type=int, choices=[1, 2], default=1)
     parser.add_argument('--runtime',default='')
     args = parser.parse_args()
@@ -1017,7 +1045,8 @@ def main():
             _guarded_rejection('<WF_REJECT_UPSTREAM target="agent_golden_three_reader">' + escape(str(exc)) + '</WF_REJECT_UPSTREAM>')
             return
     elif args.action == 'prepare':
-        outputs = prepare(root, args.chapter, os.environ.get('TASK_ID', ''),args.parallel,protocol=args.protocol)
+        outputs = prepare(root, args.chapter, os.environ.get('TASK_ID', ''),args.parallel,protocol=args.protocol,
+                          pacing_review=args.pacing_review)
     elif args.action=='freeze-parallel':outputs=freeze_parallel(root,args.binding,args.binding_sha,args.context,args.runtime)
     elif args.action=='join':outputs=join(root,args.binding,args.binding_sha,args.blind_sha,args.context_sha)
     elif args.action=='bypass':_bound(root,args.binding,args.binding_sha);outputs={}

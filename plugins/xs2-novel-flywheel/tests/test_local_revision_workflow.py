@@ -335,7 +335,9 @@ def test_real_scheduler_retries_only_responsible_role_and_passes_actual_report_o
                         output = {'id': 'p0003-s3', 'reference_id': 'p0002', 'replacement': '潮水还会回来。'}
             elif node == 'agent_blind_reader':
                 output = {'summary': '复读了本轮完整稿。', 'issues': [], 'decisions': [],
-                          'coverage': {'first_exchange': [], 'key_turn': ['p0003']}}
+                          'coverage': {'first_exchange': [], 'key_turn': ['p0003']},
+                          'pacing_review': {'assessment': '重复交代已经合并，结尾的潮声回应了前文。',
+                                            'findings': []}}
             elif node == 'agent_context_reader':
                 output = {'summary': '上下文未与稿件冲突。', 'issues': [],
                           'revision_scope': {'mode': 'unrestricted', 'summary': '无需返修。', 'assessments': []}}

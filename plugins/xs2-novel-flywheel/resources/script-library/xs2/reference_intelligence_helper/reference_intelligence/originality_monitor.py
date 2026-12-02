@@ -3,7 +3,7 @@
 Monitors similarity during writing process to prevent unconscious copying.
 """
 import json
-import hashlib
+from array import array
 from typing import Dict, List, Any, Tuple
 from dataclasses import dataclass
 
@@ -19,6 +19,70 @@ class SimilarityWarning:
     location: str              # Where in the draft
 
 
+def _window_layout(draft, reference, threshold):
+    width = min(50, len(draft), len(reference))
+    # Compare the same quotient as the public threshold check. Rounding the
+    # product upward can reject a real boundary match (e.g. 7/50 == 0.14).
+    required = next((n for n in range(1, width + 1) if n / width >= threshold), None)
+    if required is None:
+        return None
+    blocks = width - required + 1
+    return width, required, blocks, width // blocks
+
+
+def _reference_matches(paragraphs, reference, threshold):
+    layouts = [_window_layout(para, reference, threshold) for para in paragraphs]
+    indexes = {}
+    for paragraph, layout in zip(paragraphs, layouts):
+        if layout is None:
+            continue
+        size = layout[3]
+        positions = indexes.setdefault(size, {})
+        for i in range(len(paragraph) - size + 1):
+            seed = paragraph[i:i+size]
+            if seed not in positions:
+                positions[seed] = array('Q')
+
+    # Index only substrings occurring in the draft, once for the whole chapter.
+    for size, positions in indexes.items():
+        for j in range(len(reference) - size + 1):
+            occurrences = positions.get(reference[j:j+size])
+            if occurrences is not None:
+                occurrences.append(j)
+    for paragraph, layout in zip(paragraphs, layouts):
+        if layout is None:
+            yield 0.0, ""
+        else:
+            yield _best_window(paragraph, reference, layout, indexes[layout[3]])
+
+
+def _best_window(draft, reference, layout, positions):
+    width, required, blocks, size = layout
+    best = required - 1
+    winner = None
+    for i in range(len(draft) - width + 1):
+        window = draft[i:i+width]
+        visited = set()
+        # A qualifying alignment has at most blocks-1 mismatches. At least
+        # one of these disjoint blocks must therefore match exactly.
+        for offset in range(0, blocks * size, size):
+            for occurrence in positions[window[offset:offset+size]]:
+                j = occurrence - offset
+                if j < 0 or j + width > len(reference) or j in visited:
+                    continue
+                visited.add(j)
+                segment = reference[j:j+width]
+                score = sum(a == b for a, b in zip(window, segment))
+                if score == width:
+                    return 1.0, window
+                if score > best or (score == best and winner is not None and (i, j) < winner):
+                    best, winner = score, (i, j)
+    if winner is None:
+        return 0.0, ""
+    start = winner[1]
+    return best / width, reference[start:start+width]
+
+
 class OriginalityMonitor:
     """Real-time originality monitoring."""
     
@@ -30,7 +94,6 @@ class OriginalityMonitor:
         """
         self.load = load_fn
         self.reference_texts = []
-        self.reference_segments = {}
         self._load_references()
     
     def _load_references(self):
@@ -52,28 +115,8 @@ class OriginalityMonitor:
                         "candidate_id": candidate.get("candidate_id", "")
                     })
             
-            # Create n-gram index for fast lookup
-            self._build_segment_index()
-            
         except (OSError, ValueError, KeyError):
             pass
-    
-    def _build_segment_index(self):
-        """Build n-gram index for fast similarity detection."""
-        for ref in self.reference_texts:
-            text = ref["text"]
-            source = ref["source"]
-            
-            # Create 5-gram segments
-            for i in range(len(text) - 5):
-                segment = text[i:i+5]
-                if segment not in self.reference_segments:
-                    self.reference_segments[segment] = []
-                self.reference_segments[segment].append({
-                    "source": source,
-                    "position": i,
-                    "context": text[max(0, i-10):i+15]
-                })
     
     def check_draft_segment(
         self,
@@ -89,42 +132,25 @@ class OriginalityMonitor:
         Returns:
             List of warnings
         """
-        warnings = []
-        
-        # Quick check: if no references loaded
-        if not self.reference_texts:
-            return warnings
-        
-        # Check against each reference
+        return self._check_segments([draft_text], threshold)[0]
+
+    def _check_segments(self, paragraphs, threshold):
+        warnings = [[] for _ in paragraphs]
         for ref in self.reference_texts:
-            ref_text = ref["text"]
-            ref_source = ref["source"]
-            
-            # Find similar segments
-            similarity, similar_part = self._calculate_similarity(
-                draft_text,
-                ref_text
-            )
-            
-            if similarity >= threshold:
-                severity = self._determine_severity(similarity)
-                suggestion = self._generate_rewrite_suggestion(
-                    draft_text,
-                    similar_part,
-                    severity
-                )
-                
-                warnings.append(SimilarityWarning(
-                    severity=severity,
-                    similarity_score=similarity,
-                    reference_source=ref_source,
-                    similar_segment=similar_part[:100] + "...",
-                    suggestion=suggestion,
-                    location="当前段落"
-                ))
-        
+            matches = _reference_matches(paragraphs, ref["text"], threshold)
+            for paragraph, (score, segment), results in zip(paragraphs, matches, warnings):
+                if score >= threshold:
+                    severity = self._determine_severity(score)
+                    results.append(SimilarityWarning(
+                        severity=severity,
+                        similarity_score=score,
+                        reference_source=ref["source"],
+                        similar_segment=segment[:100] + "...",
+                        suggestion=self._generate_rewrite_suggestion(paragraph, segment, severity),
+                        location="当前段落"
+                    ))
         return warnings
-    
+
     def check_full_chapter(
         self,
         chapter_text: str,
@@ -145,8 +171,8 @@ class OriginalityMonitor:
         all_warnings = []
         paragraph_scores = []
         
-        for i, para in enumerate(paragraphs):
-            warnings = self.check_draft_segment(para, threshold)
+        matches = self._check_segments(paragraphs, threshold)
+        for i, (para, warnings) in enumerate(zip(paragraphs, matches)):
             
             max_score = max([w.similarity_score for w in warnings], default=0.0)
             paragraph_scores.append({
@@ -195,31 +221,8 @@ class OriginalityMonitor:
         Returns:
             Tuple of (similarity_score, most_similar_segment)
         """
-        # Simple longest common substring approach
-        # For production, use more sophisticated algorithms
-        
-        max_similarity = 0.0
-        most_similar_segment = ""
-        
-        # Use sliding window
-        window_size = min(50, len(text1), len(text2))
-        
-        for i in range(len(text1) - window_size + 1):
-            segment1 = text1[i:i+window_size]
-            
-            for j in range(len(text2) - window_size + 1):
-                segment2 = text2[j:j+window_size]
-                
-                # Calculate character-level similarity
-                common_chars = sum(1 for c1, c2 in zip(segment1, segment2) if c1 == c2)
-                similarity = common_chars / window_size
-                
-                if similarity > max_similarity:
-                    max_similarity = similarity
-                    most_similar_segment = segment2
-        
-        return max_similarity, most_similar_segment
-    
+        return next(_reference_matches([text1], text2, 0))
+
     def _determine_severity(self, similarity: float) -> str:
         """Determine warning severity.
         

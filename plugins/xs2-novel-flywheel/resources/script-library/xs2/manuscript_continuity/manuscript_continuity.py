@@ -145,6 +145,22 @@ def review_input(binding, body):
             "本轮有修改的段落": binding.get("revised", []), "背景引文": binding["context_quotes"], "正文": rows}
 
 
+def review_instructions(binding):
+    if not binding.get("pacing_review"):
+        return REVIEW
+    return REVIEW + (
+        "\n以初读者身份另查阅读节奏，把结果放在顶层 pacing_observations 数组。"
+        "逐段判断读者正在等什么、该段有何作用。换了说法的重复描写、多余手势和视线、"
+        "关键回应前插入的背景都值得核对；有作用的环境、人物相处、证据、停顿与伏笔可以慢写。"
+        "只记录能指出实际阅读损失的地方，每项给 id（正文段号）、quote（原文逐字引句）、"
+        "expectation（当时读者在等什么）、reason（这段为什么打断它或重复了什么）。"
+        "建议删减时先问“拿掉这句，读者会失去什么？”在 reason 结合原文说明删后还能读到什么。"
+        "若会失去人物口气、情绪、节奏、线索或因果，保留这一笔；同句另有可单删的复述时只定位那部分。"
+        "已经登记 redundancy 的问题无需在此重复。原稿节奏合适时返回 []。"
+        "这是诊断，不按篇幅、形容词或动作数量打分，不要求减少整章字数，不为凑数找问题。"
+    )
+
+
 def prepare(root, folder, mode, chapter, staged):
     path, body = manuscript(root, mode, chapter, staged)
     if not body.strip():
@@ -168,8 +184,12 @@ def prepare(root, folder, mode, chapter, staged):
         if bounds and not quality.is_blocking(measure):
             binding["removal_budget"] = measure["actual"] - bounds[0]
     saved = folder / "binding.json"
+    if mode == "draft" and not saved.is_file():
+        binding["pacing_review"] = True
     if saved.is_file():
         previous = read(saved)
+        if previous.get("pacing_review"):
+            binding["pacing_review"] = True
         if previous.get("sha256") == binding["sha256"] and "function_review" not in previous:
             binding.pop("function_review")
     prior = None
@@ -195,7 +215,7 @@ def prepare(root, folder, mode, chapter, staged):
                                   if row["start"] < end and start < row["end"]]
     save(folder / "binding.json", binding)
     quality.atomic_text(folder / "source.txt", body)
-    review = REVIEW
+    review = review_instructions(binding)
     if "removal_budget" in binding:
         review += f'本轮全文最多可净删 {binding["removal_budget"]} 实字。重复段中有独有动作、感受或水位变化时，只定位可独立删掉的复述。'
     return {"continuity_review_input": prompt(root, folder, "review", review, review_input(binding, body))}
@@ -282,6 +302,17 @@ def checked_report(report, body, binding):
         issues = findings(report, body, binding["context_quotes"], check_dedup=binding.get("dedup_review", False),
                           function_review=binding.get("function_review", False))
         duplicate_spans(body, issues, binding)
+        if binding.get("pacing_review"):
+            notes = report.get("pacing_observations")
+            if not isinstance(notes, list):
+                raise ValueError("缺少本章阅读节奏检查；没有问题请返回空数组。")
+            rows = {row["id"]: row["text"] for row in source_rows(body)}
+            for note in notes:
+                if (not isinstance(note, dict)
+                        or not all(isinstance(note.get(key), str) and note[key].strip()
+                                   for key in ("id", "quote", "expectation", "reason"))
+                        or note["quote"] not in rows.get(note["id"], "")):
+                    raise ValueError("节奏诊断须给出本章段号、逐字引文、当时的读者期待和被打断的原因。")
     except ValueError as exc:
         raise ReviewCorrection(str(exc)) from exc
     return issues
@@ -381,7 +412,7 @@ def candidate(root, folder, binding, original, report):
                         if row["id"] in {item["target"] for item in issues}]
     return {"continuity_verify_input": prompt(
         root, folder, "verify", "重新通读修订后的完整正文，确认原问题已解决、补丁没有引入新的矛盾。"
-        "与修订前相关段落对照，核对事实、人物声音和原意。" + REVIEW, data)}
+        "与修订前相关段落对照，核对事实、人物声音和原意。" + review_instructions(binding), data)}
 
 
 def adopt_staged(root, receipt_path, task, before):
@@ -397,7 +428,8 @@ def adopt_staged(root, receipt_path, task, before):
 
 
 def finish(root, folder, binding, original, report, task, target):
-    issues = findings(read(folder / "findings.json"), original, binding["context_quotes"], check_dedup=binding.get("dedup_review", False), function_review=binding.get("function_review", False))
+    initial_review = read(folder / "findings.json")
+    issues = findings(initial_review, original, binding["context_quotes"], check_dedup=binding.get("dedup_review", False), function_review=binding.get("function_review", False))
     body = original
     if issues:
         body = (folder / "candidate.txt").read_bytes().decode("utf8")
@@ -417,6 +449,8 @@ def finish(root, folder, binding, original, report, task, target):
             raise ValueError("局部连贯性返修超出原有篇幅要求")
     receipt = {"task": task, "mode": binding["mode"], "source": binding["source"],
                "before": sha(original), "after": sha(body), "repairs": len(issues)}
+    if binding.get("pacing_review"):
+        receipt["pacing_observations"] = (report if issues else initial_review)["pacing_observations"]
     with guard.publication(root):
         _, check = manuscript(root, binding["mode"], binding["chapter"], binding["source"])
         if sha(check) not in {sha(original), sha(body)}:

@@ -1592,6 +1592,23 @@ def expand_review(report,context):
     return expanded
 
 
+def chapter_length_problem(context):
+    """Verify the native whole-body goal independently of individual edit locations."""
+    saved = context['length']
+    bounds = (saved.get('hard_bounds') if saved.get('ownership') == 'planner'
+              else [saved.get('lower'), saved.get('upper')])
+    if (not isinstance(bounds, (list, tuple)) or len(bounds) != 2
+            or any(type(value) is not int for value in bounds) or not 0 < bounds[0] <= bounds[1]):
+        raise ValueError('整章字数目标缺少已冻结的实测范围。')
+    measured = quality.measurement(context['candidate'].encode(), saved['chapter_number'], bounds)
+    if (measured['body_sha256'] != context['candidate_sha256']
+            or measured['body_sha256'] != saved['body_sha256'] or measured['actual'] != saved['actual']):
+        raise ValueError('整章字数实测结果与当前候选正文不一致。')
+    if measured['status'] != 'pass':
+        return f"候选正文实测 {measured['actual']} 字，目标为 {bounds[0]}—{bounds[1]} 字。"
+    return ''
+
+
 def scoped_assessment(report,context):
     body=context['source_body']; candidate=context['candidate']; edits=context['edits']
     report=evidence.resolve_report(expand_review(report,context),candidate)
@@ -1648,7 +1665,9 @@ def scoped_assessment(report,context):
     hard=[]
     for outcome in outcomes:
         key=outcome['id'];goal=goals_by_id[key];status=outcome.get('status');quotes=outcome.get('excerpts');reason=outcome.get('reason')
-        ids=locators[key]
+        whole_length = (key == 'chapter-length' and goal.get('source') == 'length_check'
+                        and goal.get('level') == 'mandatory')
+        ids=set() if whole_length else locators[key]
         if 'scene_anchor' in goal:
             ids.update(goal['scene_anchor'].get('supporting',{}))
         touched[key]={i for i,edit in enumerate(edits)
@@ -1679,6 +1698,7 @@ def scoped_assessment(report,context):
         required=goal.get('level') in ('hard','mandatory')
         problem=''
         if key in pending_additions:problem=pending_additions[key]
+        elif whole_length:problem=chapter_length_problem(context)
         elif status=='remaining' or status=='keep' and required:problem=reason
         elif 'scene_anchor' in goal:
             # The established scene validator checks localized support and

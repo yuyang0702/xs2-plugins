@@ -189,6 +189,15 @@ def _planning_quote_rows(sources):
     return {f'@Q{index:04d}': line for index, line in enumerate(sources.splitlines(), 1) if line.strip()}
 
 
+def supports_motive_evidence(evidence, sources):
+    """A decision may cite one passage or multiple independent frozen source rows."""
+    if '@Q' not in evidence:
+        return bool(evidence.strip()) and evidence in sources
+    rows = _planning_quote_rows(sources)
+    references = re.split(r'\s*[,，、;；]\s*|\s+', evidence.strip())
+    return all(reference in rows for reference in references)
+
+
 def planning_quote_view(sources):
     instructions = (
         '【分场证据】source_quote 可直接填本页左侧的原文编号（如 @Q0001），程序会核对并换成对应原文。'
