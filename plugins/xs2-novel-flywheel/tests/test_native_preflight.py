@@ -53,6 +53,26 @@ def native(tmp_path, monkeypatch):
     return m, root, task, save, host
 
 
+def test_budget_matches_expanded_writer_message_with_book_samples(native):
+    from test_prose_policy import policy
+    import hashlib
+
+    m, root, task, save, _ = native
+    task['snapshot_definition']['nodes'][1]['node_params']['novel_writer_context'] = True
+    save()
+    body = root / 'story/0001/chapter.md'
+    body.parent.mkdir(parents=True)
+    body.write_text('窗户开着。', encoding='utf8')
+    prose = policy()
+    prose.save_sample(root, chapter='0001', expected_sha256=hashlib.sha256(body.read_bytes()).hexdigest(),
+                      kind='vivid', excerpt='窗户开着。', guidance='用人物看得到的细节。')
+    m.run(root, 'polish', '0001', 'task-a', 'wf')
+    expected = prose.build_writer_context(root, '0001', (root/'body.md').read_bytes().decode('utf8'))
+    assert '窗户开着。' in expected
+    budget = m.request_budget(root, 'writer')
+    assert budget['components']['message']['characters'] == len(expected)
+
+
 def test_native_start_budget_finish_replay_and_mutable_outputs(native):
     m, root, task, save, _ = native
     first = m.run(root, 'polish', '0001', 'task-a', 'wf')

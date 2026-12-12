@@ -168,3 +168,16 @@ def test_fully_human_automatic_review_has_an_empty_rewrite_scope(tmp_path, monke
     assert report['required'] and m.zhuque.compile_rewrites(report,{'edits':[]}) == []
     with pytest.raises(ValueError):
         m.zhuque.compile_rewrites(report,{'edits':[{'paragraph_id':'p0001'}]})
+
+
+def test_whole_text_pass_keeps_the_authors_scope_separate_from_automatic_advice(tmp_path):
+    m = module()
+    source = {'source_body': '“你还……算了。”', 'book_contract': {},
+              'author_feedback': '只修旁白，保留他没说完的半句。', 'automatic_revision_advice': '补足对白。'}
+    binding = {'zhuque_options': {'enabled': True}, 'chapter_number': '0001', 'bounds': None}
+    publication = {'candidate': source['source_body'], 'candidate_sha256': m.sha(source['source_body'].encode())}
+    result = m.stage_whole_text(tmp_path, 'cache/local-revision/test', binding, source, publication)
+    view = m.read(tmp_path / result['zhuque_round_input'])
+    assert view['author_feedback'] == source['author_feedback']
+    assert source['automatic_revision_advice'] not in str(view)
+    assert view['source_sha256'] == publication['candidate_sha256']

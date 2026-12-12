@@ -21,6 +21,7 @@ def test_keep_allows_an_empty_patch_or_an_independent_trial(tmp_path, trial):
               'occurrence': 1}] if trial else []
     source = m.read(tmp_path/out['revision_input'])
     assert source['blind_linked_edits'] is True
+    assert source['blind_atomic_choices'] is True
     put(tmp_path, out['revision_patch_path'], {'source_sha256': source['source_sha256'], 'edits': edits})
     m.candidate(tmp_path, out['revision_dir'])
     ballot = m.read(tmp_path/out['revision_blind_packet'])
@@ -136,3 +137,60 @@ def test_dependent_edits_survive_scene_selection_as_a_unit():
     legacy, old_decoder = m.blind.packet(body, edits, [], 'seed', m.patches)
     assert 'linked_choices' not in legacy and ballot['ballot'] != legacy['ballot']
     assert m.blind.select(legacy, old_decoder, edits, vote(legacy, True, ['S2.1'])) == [edits[0], edits[2]]
+
+
+@pytest.mark.parametrize(('old', 'new'), [
+    ('他收起了伞。他走进屋。', '他把伞收好，弯腰进了屋。'),
+    ('他把伞收好，弯腰进了屋。', '他收起了伞。他走进屋。'),
+    ('“还走吗？”“不走。”', '“还留吗？”“留。”'),
+    ('走吗？不走。', '留吗？留。'),
+    ('他背过身。她走了。', '她走了。他背过身。'),
+])
+def test_a_join_split_exchange_or_reorder_is_one_blind_choice(old, new):
+    m = module()
+    edits = [{'paragraph_id': 'p0001', 'old': old, 'replacement': new, 'occurrence': 1}]
+    packet, decoder = m.blind.packet(old, edits, [], 'seed', m.patches, linked_edits=True)
+    scene, = packet['scenes']
+    card, = scene['choices']
+    original = decoder[0][1]
+    assert card[original] == old
+    vote = {'ballot': packet['ballot'], 'scenes': [{
+        'id': scene['id'], 'prefer': original, 'exceptions': [card['id']],
+        'voice_quote': old[:2], 'redundant_quote': '', 'reason': '整段交代完整。'}]}
+    assert m.blind.select(packet, decoder, edits, vote) == edits
+    vote['scenes'][0]['exceptions'] = []
+    assert not m.blind.select(packet, decoder, edits, vote)
+
+
+def test_chinese_author_scope_does_not_favor_rewrites_outside_the_target():
+    blind = module().blind
+    rows = [{'id': f'p{i:04}', 'text': f'他第{i}次回头。'} for i in range(1, 15)]
+    for feedback, expected in (
+        ('只改写第二段。', [2]),
+        ('第一段，重写一下。', [1]),
+        ('第十一至十三段，换个说法。', [11, 12, 13]),
+        ('“他第3次回头。”，改写。', [3]),
+        ('第2到第4段加强情绪。', [2, 3, 4]),
+        ('只改写张师傅那声叹气，别处不动。', []),
+        ('改写第二句。', []),
+        ('只改写第三十段。', []),
+        ('第一段。全书不要改写。', []),
+    ):
+        policy = blind.tie_policy(feedback, rows)
+        assert policy['default'] == 'original', feedback
+        assert {k for k, mode in policy['paragraphs'].items() if mode == 'creative'} == {
+            f'p{i:04}' for i in expected}, feedback
+    assert blind.tie_policy('全章改写，第二段不要动。', rows) == {
+        'default': 'creative', 'paragraphs': {'p0002': 'original'}}
+
+
+def test_frozen_ballot_preserves_the_original_split_and_decoding():
+    m = module()
+    body = '他收起了伞。他走进屋。'
+    edits = [{'paragraph_id': 'p0001', 'old': body, 'replacement': '他收伞进了屋。', 'occurrence': 1}]
+    source = {'source_body': body, 'blind_linked_edits': True}
+    legacy, _ = m.blind_packet(source, edits, [], 'seed')
+    assert len(legacy['scenes'][0]['choices']) == 2
+    latest, _ = m.blind_packet({**source, 'blind_atomic_choices': True}, edits, [], 'seed')
+    assert len(latest['scenes'][0]['choices']) == 1
+    assert latest['ballot'] != legacy['ballot']

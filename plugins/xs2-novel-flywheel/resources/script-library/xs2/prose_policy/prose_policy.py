@@ -30,6 +30,10 @@ runtime_alias = _implementation.runtime_alias
 runtime_common = _implementation.runtime_common
 voice_mirror = _implementation.voice_mirror
 compact_mirror_alias = _implementation.compact_mirror_alias
+build_writer_context = _implementation.build_writer_context
+read_samples = _implementation.read_samples
+save_sample = _implementation.save_sample
+remove_sample = _implementation.remove_sample
 
 
 def main():

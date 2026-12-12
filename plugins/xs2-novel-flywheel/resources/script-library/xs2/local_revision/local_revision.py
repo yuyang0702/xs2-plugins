@@ -458,10 +458,13 @@ def prepare(root,chapter,task_id,target='',context_path='cache/story-support/con
     if blind_scenes and previous_source is None and scoped_review and not fixed:
         source['blind_tie_policy'] = blind.tie_policy(authored, source['paragraphs'])
         source['blind_linked_edits'] = True
+        source['blind_atomic_choices'] = True
     elif previous_source and 'blind_tie_policy' in previous_source:
         source['blind_tie_policy'] = previous_source['blind_tie_policy']
         if previous_source.get('blind_linked_edits'):
             source['blind_linked_edits'] = True
+        if previous_source.get('blind_atomic_choices'):
+            source['blind_atomic_choices'] = True
     binding={'schema':1,'task_id':task_id,'chapter_number':chapter,'body_path':body_path,'body_sha256':sha(raw),
              'book_contract_sha256':frozen['sha256'],'state':state(root),'context_path':context_path,'reference_path':reference_path,'feedback_path':feedback,
              'files':source_files(root,chapter,context_path,reference_path,feedback,(source.get('confirmed_reader') or {}).get('source_paths',()),body_path=body_path),
@@ -1219,7 +1222,8 @@ def local_rephrases(source, edits):
 def blind_packet(source, edits, windows, seed):
     return blind.packet(source['source_body'], edits, windows, seed, patches,
                         required=source.get('zhuque_review', {}).get('required', False),
-                        policy=source.get('blind_tie_policy'), linked_edits=source.get('blind_linked_edits', False))
+                        policy=source.get('blind_tie_policy'), linked_edits=source.get('blind_linked_edits', False),
+                        atomic_choices=source.get('blind_atomic_choices', False))
 
 
 def length_work(root,b,source):
@@ -1880,6 +1884,8 @@ def stage_whole_text(root, folder, b, source, publication):
     data = {**b['zhuque_options'], 'body': publication['candidate'], 'source_sha256': publication['candidate_sha256'],
             'original_body': source['source_body'], 'book_contract': source['book_contract'],
             'length_bounds': b.get('target_policy', b['bounds']), 'chapter_number': b['chapter_number']}
+    if source.get('author_feedback'):
+        data['author_feedback'] = source['author_feedback']
     save(safe(root,path),data)
     return {'zhuque_round_input':path, 'continuity_stage_path':path}
 

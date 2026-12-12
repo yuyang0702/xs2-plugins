@@ -1228,7 +1228,9 @@
         "y": 540
       },
       "var_bindings": {},
-      "node_params": {},
+      "node_params": {
+        "novel_writer_context": true
+      },
       "auto_flow": true,
       "enable_complete_node_task": false,
       "output_variable": "",
@@ -1254,7 +1256,9 @@
         "y": 450
       },
       "var_bindings": {},
-      "node_params": {},
+      "node_params": {
+        "novel_writer_context": true
+      },
       "auto_flow": true,
       "enable_complete_node_task": false,
       "output_variable": "",
@@ -1280,7 +1284,9 @@
         "y": 540
       },
       "var_bindings": {},
-      "node_params": {},
+      "node_params": {
+        "novel_writer_context": true
+      },
       "auto_flow": true,
       "enable_complete_node_task": false,
       "output_variable": "",
@@ -1306,7 +1312,9 @@
         "y": 480
       },
       "var_bindings": {},
-      "node_params": {},
+      "node_params": {
+        "novel_writer_context": true
+      },
       "auto_flow": true,
       "enable_complete_node_task": false,
       "output_variable": "",
@@ -1332,7 +1340,9 @@
         "y": 420
       },
       "var_bindings": {},
-      "node_params": {},
+      "node_params": {
+        "novel_writer_context": true
+      },
       "auto_flow": true,
       "enable_complete_node_task": false,
       "output_variable": "",
@@ -1358,7 +1368,9 @@
         "y": 870
       },
       "var_bindings": {},
-      "node_params": {},
+      "node_params": {
+        "novel_writer_context": true
+      },
       "auto_flow": true,
       "enable_complete_node_task": false,
       "output_variable": "",
@@ -1385,7 +1397,8 @@
       },
       "var_bindings": {},
       "node_params": {
-        "json_single_string_field": "body"
+        "json_single_string_field": "body",
+        "novel_writer_context": true
       },
       "auto_flow": true,
       "enable_complete_node_task": false,
@@ -5710,7 +5723,8 @@
       "node_params": {
         "writer_node": "agent_sw",
         "slot": 0,
-        "compact_short_writer": true
+        "compact_short_writer": true,
+        "project_full_writer": true
       },
       "auto_retry_count": 1,
       "auto_retry_interval_seconds": 5

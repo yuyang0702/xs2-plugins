@@ -168,3 +168,44 @@ def test_chapter_instruction_reaches_its_writer_and_plan_only(tmp_path):
         prompt = (tmp_path / path).read_text(encoding='utf8')
         assert ('姐妹唱山歌' in prompt) == included
         assert AUTHOR_STYLE in prompt
+
+
+@pytest.mark.parametrize(('goal', 'expected'), [
+    ('本章不和解，只谈交接。', []),
+    ('不要写对峙，最后和解。', ['r']),
+    ('他不敢和解，后来却陪她收拾旧屋。', ['r']),
+    ('姐妹为一张车票对峙。', ['c']),
+    ('他停顿。', []),
+    ('本章不安排对峙。女孩独自等车。', []),
+])
+def test_old_outline_uses_positive_scene_hints_only(tmp_path, goal, expected):
+    refs, blueprint = book(tmp_path)
+    put(tmp_path, 'planning/chapters/0001.json', {'goal': goal})
+    assert refs.chapter_selection(tmp_path, '0001', blueprint) == (expected, 'scene_match')
+
+
+def test_old_outline_favors_relevant_detail_and_explicit_choices_win(tmp_path):
+    refs, _ = book(tmp_path)
+    blueprint = {'styles': [
+        {'choice_id': 'team', 'guidance': '行动需要团队协作，安排眼前的动作，解决生存危机。'},
+        {'choice_id': 'clue', 'guidance': '观察异常，按线索判断原因。'},
+        {'choice_id': 'group', 'guidance': '多角色保留暂时信息，交换线索。'},
+    ]}
+    chapter = 'planning/chapters/0001.json'
+    goal = '当下行动需要自然，眼前的动作给出异常线索。暂时保留信息，不用照搬生存危机。'
+    put(tmp_path, chapter, {'goal': goal})
+    assert refs.chapter_selection(tmp_path, '0001', blueprint) == (['clue'], 'scene_match')
+    put(tmp_path, chapter, {'goal': '队员在危机中第一次完成团队协作。'})
+    assert refs.chapter_selection(tmp_path, '0001', blueprint) == (['team'], 'scene_match')
+    for ids in ([], ['team', 'group']):
+        put(tmp_path, chapter, {'goal': goal, 'reference_ids': ids})
+        assert refs.chapter_selection(tmp_path, '0001', blueprint) == (ids, 'chapter_plan')
+
+
+def test_old_outline_does_not_decide_a_tie_by_library_order(tmp_path):
+    refs, _ = book(tmp_path)
+    options = [{'choice_id': 'a', 'guidance': '旧屋和解时保持沉默。'},
+               {'choice_id': 'b', 'guidance': '旧屋和解时说出心事。'}]
+    put(tmp_path, 'planning/chapters/0001.json', {'goal': '旧屋和解'})
+    for rows in (options, list(reversed(options))):
+        assert refs.chapter_selection(tmp_path, '0001', {'styles': rows}) == ([], 'scene_match')

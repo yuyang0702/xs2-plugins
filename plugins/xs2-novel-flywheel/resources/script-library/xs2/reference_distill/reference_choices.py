@@ -258,6 +258,45 @@ def validate_ids(ids, options):
     return ids
 
 
+# Historical plans have no author-selected IDs. Keep this filter local to the
+# fallback; the planner still needs to see the full range of possible options.
+_WEAK_SCENE_TERMS = {
+    '需要', '暂时', '信息', '保留', '提前', '当下', '眼前', '动作', '行动',
+    '角色', '具体', '内容', '推进', '可以', '通过', '描写', '出现', '表达',
+}
+
+
+def _automatic_references(options, signals):
+    """In an unannotated chapter, prefer one grounded suggestion to weak guesses."""
+    # Exclude explicit editorial instructions only in the retrieval query.
+    # Do not strip general negations such as 他不敢和解 from the actual story.
+    positive = re.sub(
+        r'(?:不用照搬|无需照搬|不要(?:写|安排|引入|加入|照搬|使用)|避免(?:写|安排|引入|加入|使用)'
+        r'|(?:本章不|暂不)(?:写|安排|引入|加入|采用|使用)|本章不(?=[\u3400-\u9fff]{2}[，,。！？!?；;\n]|[\u3400-\u9fff]{2}$))'
+        r'[^，,。！？!?；;\n]*', ' ', signals,
+    )
+    query = {term for term in terms(positive) if '的' not in term} - _WEAK_SCENE_TERMS
+    matches = []
+    for score, row in ranked(options, positive):
+        if score <= 0:
+            continue
+        if not row.get('rhythm_pattern'):
+            # One broad keyword alone is weak evidence, except when the
+            # recommendation itself names the situation (e.g. 和解时…).
+            guidance = row['guidance']
+            shared = query & terms(guidance)
+            situation = re.match(r'^([\u3400-\u9fff]{2,8}?)时', guidance)
+            if len(shared) < 2 and not (situation and situation[1] in positive and shared):
+                continue
+            score = len(shared)
+        matches.append((score, row['id']))
+    if not matches:
+        return []
+    best = max(score for score, _ in matches)
+    leaders = [key for score, key in matches if score == best]
+    return leaders if len(leaders) == 1 else []
+
+
 def chapter_selection(root, chapter, blueprint):
     """Return this chapter's own plan, or a conservative match for historical outlines."""
     if not re.fullmatch(r'\d{4}', chapter):
@@ -286,7 +325,7 @@ def chapter_selection(root, chapter, blueprint):
         signals.append(read_book(root, 'meta/story_plan.md'))
         if not section:
             signals.append(read_book(root, 'outline/near_term_outline.md'))
-    shortlist = [row['id'] for score, row in ranked(options, '\n'.join(signals)) if score][:3]
+    shortlist = _automatic_references(options, '\n'.join(signals))
     return shortlist, 'scene_match'
 
 

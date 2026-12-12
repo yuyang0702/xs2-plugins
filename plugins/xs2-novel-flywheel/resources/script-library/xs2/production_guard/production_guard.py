@@ -895,6 +895,10 @@ def request_budget(root,node_id):
     source=params.get('first_message_source_variable')
     if source and source in values and text(values[source]).strip():message='{{'+source+'}}'
     parts['message']=expand(message)
+    if params.get('novel_writer_context') is True:
+        prose = load('writer_prose_policy', HERE/'prose_policy/prose_policy.py')
+        parts['message'] = prose.build_writer_context(
+            root, values.get('chapter_number', '0001'), parts['message'], values.get('human_intent', ''))
     agents=_read(resource(HERE,'agents.json')).get('agents',{})
     agent_key,agent=_owned_entry(agents,expand(node.get('agent_type','default')))
     if not agent:unknown.add('host_agent_definition:'+agent_key)

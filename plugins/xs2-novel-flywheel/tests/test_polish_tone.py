@@ -138,6 +138,8 @@ def test_scene_pass_binds_writer_targets_and_respects_keep(tmp_path):
     writer=m.read(tmp_path/out['revision_editor_model'])
     assert writer['scene_workshop']['scene_pass']==rows
     assert writer['scene_workshop']['assignment']
+    assert '先试删多余解释' in writer['scene_workshop']['assignment']
+    assert '交空补丁' in writer['scene_workshop']['assignment']
     goal,=writer['goals']
     assert '只改一处' in writer['scene_workshop']['deliverable']
     assert goal['paragraph_ids']==['p0001'] and rows[0]['action'] in goal['goal']

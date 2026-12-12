@@ -258,7 +258,8 @@ def prepare(root, chapter, task_id,parallel=False,*,protocol=1, pacing_review=Fa
                              '后一次若改变了人物关系、判断或语气，应当保留；若只再次确认结果，指出两处原文。')
                     if payload.get('revision_context_refs'):
                         note += ('revision_context_refs 是本轮改写或删段的衔接处。连着前后读，'
-                                 '留意缺了来由的反应，或仍在解释读者已懂之事的段落。')
+                                 '检查问答能否接上、反应是否失去来由、旁白是否又解释了读者已懂的事。'
+                                 '只凭当前原句和相邻证据判断，别把有意留白当作漏写。')
             quality().atomic_text(feedback, note)
     return {**outputs, 'reader_review_binding_sha': _digest(binding_path.read_bytes())}
 

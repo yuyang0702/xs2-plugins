@@ -43,6 +43,19 @@ def test_default_polish_requires_pacing_review_for_the_current_chapter():
     assert 'impact' in prompt.split('拿掉这句，读者会失去什么', 1)[1]
 
 
+def test_blind_readers_and_local_critic_use_the_existing_evidence_contract():
+    for workflow, roles in [('polish', ('agent_blind_reader', 'agent_sc')), ('reader-sim', ('agent_blind_reader',))]:
+        wf = json.loads((PLUGIN / f'resources/workflows/{workflow}/definition.json').read_bytes())
+        nodes = {n['id']: n for n in wf['nodes']}
+        for role in roles:
+            message, schema = nodes[role]['first_message'].split('<OUTPUT_SCHEMA>')
+            for phrase in ('私心、顾虑或误判', '换个人讲', '这句对白', '解释了已经看懂的事',
+                           '拿掉这处细节', '哪一句开始想跳读', '无需逐项作答', '允许保留原文'):
+                assert phrase in message, (workflow, role, phrase)
+            assert '原句和上下文' in message
+            assert json.loads(schema.split('</OUTPUT_SCHEMA>')[0]) == nodes[role]['node_params']['json_output_schema']
+
+
 @pytest.mark.parametrize('kind,unrestricted', [('repeated_description', True), ('delayed_progress', False)])
 def test_fourth_chapter_publishes_located_pacing_advice_with_author_scope(tmp_path, kind, unrestricted):
     m, out = setup_chapter(tmp_path, unrestricted=unrestricted)

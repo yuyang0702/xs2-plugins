@@ -405,8 +405,59 @@ def _event_coverage(scene, events, field):
             for event_id, keys in by_event.items()}
 
 
-def _writer_brief(plan, rehearsals, opening_context):
+def _scene_cast(scene):
+    """Only use named participants, never guess by substring or by an alias."""
+    choices = scene.get('motivation_check', {}).get('choices', [])
+    return list(dict.fromkeys([*scene.get('rehearsal_cast', []), *(row['actor'] for row in choices)]))
+
+
+def _scene_voices(root, scenes):
+    """Keep each voice once and relationship cues only for people sharing a scene."""
+    cast = [_scene_cast(scene) for scene in scenes]
+    names = list(dict.fromkeys(name for group in cast for name in group))
+    if not names:
+        return {}
+    view, counts = _cards(root)
+    people = {row['name']: row for row in view['characters'] if counts[row['name']] == 1}
+    adopted = _adopted_voices(sibling('prose_policy').effective_text(root, 'meta/character_voice_adaptations.md'))
+    voices = {}
+    for name in names:
+        person = people.get(name)
+        if not person:
+            continue
+        cues = {}
+        for section in person['sections']:
+            if section['group'] == 'voice':
+                cues.setdefault(section['label'], []).append(section['text'])
+        for relation in person['relationships']:
+            target = relation['target']
+            if target not in people or not any(name in group and target in group for group in cast):
+                continue
+            label = '与' + target if relation['provenance'] == 'profile' else '面对' + target
+            cues.setdefault(label, []).append(relation['nature'] or relation['text'])
+        if adopted.get(name):
+            cues['已采用的对白参考'] = [adopted[name]]
+        if cues:
+            voices[name] = {label: ' '.join(dict.fromkeys(texts)) for label, texts in cues.items()}
+    return voices
+
+
+def _numbers(contract):
+    """Keep amounts, balances and conversion ratios, leaving audit citations in plan.json."""
+    ledger = {}
+    for field in ('unit_equations', 'accounts', 'transfers', 'unit_aliases'):
+        if contract.get(field):
+            ledger[field] = [{key: value for key, value in row.items() if key not in {'source_quote', 'opening_quote'}}
+                             for row in contract[field]]
+    for field in ('units', 'currency_scope'):
+        if contract.get(field):
+            ledger[field] = contract[field]
+    return ledger
+
+
+def _writer_brief(plan, rehearsals, opening_context, *, voices=None):
     reactions = {row['scene_id']: row['reaction'] for row in rehearsals if row.get('reaction')}
+    performances = {row['scene_id']: row['turns'] for row in rehearsals}
     contract = plan.get('continuity') or {}
     events = contract.get('events', [])
     covered = {}
@@ -434,14 +485,25 @@ def _writer_brief(plan, rehearsals, opening_context):
         if reaction:
             view['试演参考'] = {'触发': _reaction_cue(reaction['trigger']), '接住的反应': _reaction_cue(reaction['response']),
                                 '这一步的作用': reaction['reason']}
+        elif voices is not None and performances.get(scene_id):
+            # A passing review may omit a nominated pair. Keep the first live
+            # exchange together instead of scattering lines from unrelated turns.
+            view['试演参考'] = [_reaction_cue(turn) for turn in performances[scene_id][:2]]
+        if voices:
+            present = [name for name in _scene_cast(scene) if name in voices]
+            if present:
+                view['本场声线'] = present
         scenes.append(view)
 
     brief = {'叙事焦点': plan.get('focus', ''), '场景': scenes}
-    continuity = {}
-    for field in ('facts', 'unit_equations', 'accounts', 'transfers'):
-        if contract.get(field):
-            continuity[field] = [{key: value for key, value in row.items() if key not in {'source_quote', 'opening_quote'}}
-                                 for row in contract[field]]
+    if voices:
+        brief['人物口气与关系'] = voices
+    continuity = _numbers(contract)
+    if contract.get('facts'):
+        continuity['facts'] = [{key: value for key, value in row.items() if key not in {'source_quote', 'match_mode'}}
+                               for row in contract['facts']]
+    if contract.get('resource_ledgers'):
+        continuity['resource_ledgers'] = [{'id': row['id'], **_numbers(row)} for row in contract['resource_ledgers']]
     if events:
         continuity['events'] = []
         for event in events:
@@ -450,15 +512,12 @@ def _writer_brief(plan, rehearsals, opening_context):
             if description:
                 row['description'] = description
             continuity['events'].append(row)
-    for field in ('units', 'currency_scope'):
-        if contract.get(field):
-            continuity[field] = contract[field]
     if continuity:
         brief['跨场连续性'] = continuity
     return ('## 本次冻结的场景与连续性\n\n'
             '同一场的连续性事件补充该场的变化。按人物当时所知，选用动作或话语写出事件及其结果。'
             '各人想办的事供作者安排反应，照本书叙述权限呈现。试演原声供口气参考。\n\n'
-            + json.dumps(brief, ensure_ascii=False, indent=2))
+            + json.dumps(brief, ensure_ascii=False, indent=2 if voices is None else None))
 
 
 def prepare_writer_context(root, directory, relative, scene_brief):
@@ -525,7 +584,25 @@ def prepare_writer_context(root, directory, relative, scene_brief):
     return path.relative_to(root).as_posix(), scene_brief
 
 
-async def prepare(root, task_id, writer_id, chapter, directory, slot, style_path, call, *, model_identity, compact=False):
+def _project_voice_sources(values, scenes, voices):
+    """Substitute only the stock whole-book voice files when the names are unambiguous."""
+    context = values.get('single_writer_context') or ''
+    cast = [_scene_cast(scene) for scene in scenes]
+    if not all(group and all(name in voices for name in group) for group in cast):
+        return context
+    if (values.get('character_voice_file') == 'meta/character_voice.md'
+            and values.get('pp_character_voice_file') in ('{{character_voice_file}}', 'meta/character_voice.md')):
+        shared = values.get('wroter_context') or ''
+        if '{{pp_character_voice_file}}' in shared:
+            context = context.replace('{{wroter_context}}', shared.replace(
+                '{{pp_character_voice_file}}', '见分场中的人物口气与关系。'))
+    if values.get('character_voice_adaptations_file') == 'meta/character_voice_adaptations.md':
+        context = context.replace('{{character_voice_adaptations_file}}', '见本场人物已采用的对白参考。')
+    return context
+
+
+async def prepare(root, task_id, writer_id, chapter, directory, slot, style_path, call, *, model_identity, compact=False,
+                  full_writer_context=None):
     """Reuse each completed model step on retries of the same inputs."""
     root = Path(root).resolve()
     directory = (root / directory).resolve()
@@ -576,7 +653,8 @@ async def prepare(root, task_id, writer_id, chapter, directory, slot, style_path
             raise
 
     compact = compact and writer_id == 'agent_sw' and slot == 0 and chapter == '0001'
-    opening_context = {} if compact else None
+    projected = full_writer_context is not None and writer_id == 'agent_sw' and slot == 0 and not compact
+    opening_context = {} if compact or projected else None
     try:
         result = await run(root, chapter, briefs, style_path, cached_call, prior_scenes=prior, required=not compact,
                            opening_context=opening_context)
@@ -600,6 +678,14 @@ async def prepare(root, task_id, writer_id, chapter, directory, slot, style_path
     path = source_path(root, directory / f'r-{writer_id}.md')
     document = WRITER_NOTE + '\n\n' + json.dumps(result, ensure_ascii=False, indent=2) if result else ''
     atomic(path, document.encode())
+    if projected:
+        # Never obtain lines by reopening a prior attempt's Markdown. In
+        # particular an empty cast or a skipped trial must start with no lines.
+        voices = _scene_voices(root, briefs)
+        path = source_path(root, directory / f'r-{writer_id}-brief.md')
+        atomic(path, _writer_brief(plan, result, opening_context, voices=voices).encode())
+        context = _project_voice_sources(full_writer_context, briefs, voices)
+        return path.relative_to(root).as_posix(), len(result), context
     if compact:
         path = source_path(root, directory / f'r-{writer_id}-brief.md')
         atomic(path, _writer_brief(plan, result, opening_context).encode())
