@@ -20,6 +20,7 @@ def test_keep_allows_an_empty_patch_or_an_independent_trial(tmp_path, trial):
     edits = [{'paragraph_id': 'p0001', 'old': lines[0], 'replacement': '泵压已复原。',
               'occurrence': 1}] if trial else []
     source = m.read(tmp_path/out['revision_input'])
+    assert source['blind_linked_edits'] is True
     put(tmp_path, out['revision_patch_path'], {'source_sha256': source['source_sha256'], 'edits': edits})
     m.candidate(tmp_path, out['revision_dir'])
     ballot = m.read(tmp_path/out['revision_blind_packet'])
@@ -98,3 +99,40 @@ def test_mixed_directives_use_local_scope_and_ignore_words_inside_story_quotes()
         'p0001': 'creative', 'p0002': 'original', 'p0003': 'original'}}
     assert blind.tie_policy('全文加强情绪，最后一段尽量少动。', rows) == {
         'default': 'creative', 'paragraphs': {'p0004': 'original'}}
+
+
+def test_dependent_edits_survive_scene_selection_as_a_unit():
+    m = module()
+    body = '1\n\n他听见门铃响。\n\n2\n\n他走去开门。\n\n猫又叫了一声。'
+    edits = [
+        {'paragraph_id': 'p0001', 'old': '他听见门铃响。', 'replacement': '计时器响了。',
+         'occurrence': 1, 'group_id': 'timer'},
+        {'paragraph_id': 'p0002', 'old': '他走去开门。', 'replacement': '他关了火。',
+         'occurrence': 1, 'group_id': 'timer'},
+        {'paragraph_id': 'p0003', 'old': '猫又叫了一声。', 'replacement': '猫叫了两声。',
+         'occurrence': 1, 'independent': True},
+    ]
+    ballot, decoder = m.blind.packet(body, edits, [], 'seed', m.patches, linked_edits=True)
+    [choices] = ballot['linked_choices']
+    assert choices == {'S1.1': 'A', 'S2.1': 'B'}
+    assert 'timer' not in json.dumps(ballot)
+
+    def vote(packet, take_new, flip_second=()):
+        scenes = []
+        for scene, i in zip(packet['scenes'], (0, 1)):
+            original = decoder[i][1]
+            side = ('B' if original == 'A' else 'A') if take_new else original
+            scenes.append({'id': scene['id'], 'prefer': side,
+                           'exceptions': list(flip_second) if i else [],
+                           'reason': '这两步承接得上。', 'redundant_quote': '', 'voice_quote': scene[side][:1]})
+        return {'ballot': packet['ballot'], 'scenes': scenes}
+
+    assert m.blind.select(ballot, decoder, edits, vote(ballot, True, ['S2.2'])) == edits[:2]
+    assert m.blind.select(ballot, decoder, edits, vote(ballot, False, ['S2.2'])) == edits[2:]
+    with pytest.raises(ValueError, match='联动句'):
+        m.blind.select(ballot, decoder, edits, vote(ballot, True, ['S2.1']))
+
+    # Old frozen packets still replay the ballot they originally displayed.
+    legacy, old_decoder = m.blind.packet(body, edits, [], 'seed', m.patches)
+    assert 'linked_choices' not in legacy and ballot['ballot'] != legacy['ballot']
+    assert m.blind.select(legacy, old_decoder, edits, vote(legacy, True, ['S2.1'])) == [edits[0], edits[2]]

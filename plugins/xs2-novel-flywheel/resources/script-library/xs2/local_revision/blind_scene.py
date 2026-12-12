@@ -73,7 +73,15 @@ def tie_policy(feedback, rows):
     return {'default': default, 'paragraphs': by_paragraph}
 
 
-def packet(source, edits, windows, seed, patches, *, required=False, policy=None):
+def linked_edit_groups(edits):
+    groups = {}
+    for index, edit in enumerate(edits):
+        if edit.get('group_id') and edit['old'] != edit['replacement']:
+            groups.setdefault(edit['group_id'], []).append(index)
+    return [indices for indices in groups.values() if len(indices) > 1]
+
+
+def packet(source, edits, windows, seed, patches, *, required=False, policy=None, linked_edits=False):
     """Only the public packet goes to the reader. Decoder entries never do."""
     rows = patches.paragraphs(source)
     ranges = scene_ranges(rows, windows)
@@ -103,8 +111,26 @@ def packet(source, edits, windows, seed, patches, *, required=False, policy=None
                     parts.append((key, left, right))
                 decoder[i] = (sid, 'A' if is_a else 'B', parts)
         public.append({'id': sid, **pair('\n\n'.join(a), '\n\n'.join(b)), 'choices': cards})
-    tag = uid(json.dumps(public, ensure_ascii=False, sort_keys=True))[:16]
-    packet = {'ballot': tag, 'scenes': public}
+    packet = {'scenes': public}
+    groups = linked_edit_groups(edits) if linked_edits else []
+    if groups:
+        # Show one consistent orientation across independently shuffled scenes.
+        # The equivalent opposite choice is equally valid; keep author IDs private.
+        choices = []
+        for indices in groups:
+            first_side = decoder[indices[0]][1]
+            members = {}
+            for index in indices:
+                _, original, parts = decoder[index]
+                side = 'A' if original == first_side else 'B'
+                members.update({key: side for key, _, _ in parts if key})
+            choices.append(members)
+        packet['linked_choices'] = choices
+        packet['linked_choice_guidance'] = (
+            '同组句子承担彼此依赖的动作或交代。结合整场选择所列的一组方向，或将该组所有方向一并反转。'
+            '独立句仍可单独反选。')
+    tag = uid(json.dumps(packet if groups else public, ensure_ascii=False, sort_keys=True))[:16]
+    packet = {'ballot': tag, **packet}
     if required:
         packet['reading_task'] = 'meaning_preservation'
     elif policy and any(policy['paragraphs'].get(e['paragraph_id'], policy['default']) == 'creative' for e in edits):
@@ -143,23 +169,27 @@ def select(public, decoder, edits, report, *, keep_on_tie=(), required_indices=(
                 raise ValueError(f'{sid} 平票须分别核对 same_meaning 和 same_voice。')
             equivalent = v['same_meaning'] and v['same_voice']
         selected[sid] = (base, set(flip), equivalent)
-    result = []
+    result = {}
     for i, edit in enumerate(edits):
         sid, original, parts = decoder[i]
         base, flip, equivalent = selected[sid]
         if base == 'tie' and policy and public.get('reading_task') != 'meaning_preservation':
             mode = policy['paragraphs'].get(edit['paragraph_id'], policy['default'])
             if mode == 'creative' and equivalent:
-                result.append(edit)
+                result[i] = edit
             continue
         if i in required_indices:
-            result.append(edit)
+            result[i] = edit
             continue
         if base == 'tie':
             if public.get('reading_task') == 'meaning_preservation' or i in keep_on_tie:
-                result.append(edit)
+                result[i] = edit
             continue
         replacement = ''.join(left if (base == original) != (key in flip) else right for key,left,right in parts)
         if replacement != edit['old']:
-            result.append({**edit,'replacement':replacement})
-    return result
+            result[i] = {**edit,'replacement':replacement}
+    if public.get('linked_choices'):
+        for indices, choices in zip(linked_edit_groups(edits), public['linked_choices'], strict=True):
+            if any(i in result for i in indices) and not all(result.get(i) == edits[i] for i in indices):
+                raise ValueError('联动句须整组选用同一版本，请连读后复核 ' + '、'.join(choices))
+    return list(result.values())

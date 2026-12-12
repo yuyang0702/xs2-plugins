@@ -126,8 +126,8 @@ def _scope_source(root,contract=None,chapter=None):
             'narrative_pov': values.get('narrative_pov', 'third_person')}
 
 
-def _addition_refs(root, chapter, raw, contract_sha):
-    """Identify changed prose from a matching, accepted local revision."""
+def _revision_passages(root, chapter, raw, contract_sha):
+    """Locate additions and cut boundaries in the current text without showing earlier prose."""
     current_sha = _digest(raw)
     previous = set()
     for receipt_path in _path(root, 'cache/local-revision').glob('*/receipt.json'):
@@ -141,20 +141,32 @@ def _addition_refs(root, chapter, raw, contract_sha):
             old = _path(root, folder + '/source.md').read_bytes()
             if (receipt.get('task_id') == binding.get('task_id') == receipt_path.parent.name
                     and binding.get('body_path') == quality().work_body(root, chapter)
-                    and receipt.get('before_sha256') == binding.get('body_sha256') == _digest(old)):
+                    and receipt.get('before_sha256') == binding.get('body_sha256') == _digest(old)
+                    and old != raw):
                 previous.add(old.decode('utf-8-sig').replace('\r\n', '\n').replace('\r', '\n'))
         except (OSError, ValueError, AttributeError):
             continue
     if len(previous) != 1:
-        return []
+        return {}
     old = [row['text'] for row in packet.prose(previous.pop())['paragraphs']]
     body = raw.decode('utf-8-sig').replace('\r\n', '\n').replace('\r', '\n')
     current = packet.prose(body)['paragraphs']
     matches = SequenceMatcher(None, old, [row['text'] for row in current], autojunk=False)
-    return [row['id'] for kind, start, end, first, last in matches.get_opcodes()
-            if kind == 'insert' or (kind == 'replace' and
-                sum(len(row['text']) for row in current[first:last]) > sum(map(len, old[start:end])))
-            for row in current[first:last]]
+    additions = []
+    cut_context = set()
+    for kind, start, end, first, last in matches.get_opcodes():
+        if kind == 'equal':
+            continue
+        changed = current[first:last]
+        if kind == 'insert' or (kind == 'replace' and
+                sum(len(row['text']) for row in changed) > sum(map(len, old[start:end]))):
+            additions.extend(row['id'] for row in changed)
+        if kind in ('replace', 'delete'):
+            cut_context.update(range(max(0, first - 1), min(len(current), last + 1)))
+    result = {'new_passage_refs': additions}
+    if cut_context:
+        result['revision_context_refs'] = [current[index]['id'] for index in sorted(cut_context)]
+    return result
 
 
 def prepare(root, chapter, task_id,parallel=False,*,protocol=1, pacing_review=False):
@@ -210,10 +222,15 @@ def prepare(root, chapter, task_id,parallel=False,*,protocol=1, pacing_review=Fa
         # Re-entered prepare must use the original neutral scope even if a later
         # receipt now exists for the same unchanged prose.
         if binding_path.is_file() and input_path.is_file():
-            additions = _load(input_path).get('new_passage_refs', [])
+            frozen_input = _load(input_path)
+            passages = {key: frozen_input[key] for key in ('new_passage_refs', 'revision_context_refs')
+                        if key in frozen_input}
         else:
-            additions = _addition_refs(root, chapter, raw, book_contract.digest(frozen_contract))
+            passages = _revision_passages(root, chapter, raw, book_contract.digest(frozen_contract))
+        additions = passages.get('new_passage_refs', [])
         payload['new_passage_refs'] = additions
+        if pacing_review and passages.get('revision_context_refs'):
+            payload['revision_context_refs'] = passages['revision_context_refs']
         binding.update(reader_protocol=2,
                        input_sha256=_digest((json.dumps(payload, ensure_ascii=False, indent=2) + '\n').encode('utf-8')))
     if binding_path.is_file() and _load(binding_path) != binding:
@@ -236,6 +253,12 @@ def prepare(root, chapter, task_id,parallel=False,*,protocol=1, pacing_review=Fa
             if protocol == 2 and key == 'reader_blind_feedback':
                 note = ('整篇照常审读。coverage.additions 只登记本轮已检查的新增段号，'
                         '可用段号为 ' + json.dumps(additions, ensure_ascii=False) + '。')
+                if pacing_review:
+                    note += ('同一信息隔了几段再次出现时，对照读者第一次明白它的位置。'
+                             '后一次若改变了人物关系、判断或语气，应当保留；若只再次确认结果，指出两处原文。')
+                    if payload.get('revision_context_refs'):
+                        note += ('revision_context_refs 是本轮改写或删段的衔接处。连着前后读，'
+                                 '留意缺了来由的反应，或仍在解释读者已懂之事的段落。')
             quality().atomic_text(feedback, note)
     return {**outputs, 'reader_review_binding_sha': _digest(binding_path.read_bytes())}
 

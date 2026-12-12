@@ -145,3 +145,35 @@ def test_selected_library_opening_reaches_chapter_context_without_an_adopted_pla
                                                    'opening_library_id': 'first'})
     cli(tmp_path, 'prepare-context', '--scope', 'polish', '--chapter', '0001')
     assert read(tmp_path, 'learning/receipts/polish.json')['library_opening']['library_id'] == 'first'
+
+
+def test_writer_borrows_once_at_the_scale_of_the_adopted_chapter(tmp_path, monkeypatch):
+    from test_chapter_rhythm_reference import adopt_rhythms
+
+    _, rows = adopt_rhythms(tmp_path)
+    monkeypatch.setenv('TASK_ID', 'planned-opening')
+    pattern = rows[0]['rhythm_pattern']
+    row = {'candidate_id': 'recover', 'rhythm_pattern': pattern}
+    candidates = read(tmp_path, 'learning/candidates.json')
+    candidates['library_openings'] = {'book': {'0001': row}}
+    write(tmp_path, 'learning/candidates.json', candidates)
+    write(tmp_path, '.novel-project.json', {'mode': 'serial'})
+    write(tmp_path, 'learning/library_refs.json', {'items': ['book'], 'active_library_id': 'book'})
+    labels = {'next_hook': '余波或后续期待', 'payoff': '兑现', 'reader_expectation': '读者期待',
+              'build': '蓄势', 'target_emotion': '目标情绪', 'use_when': '适用场面', 'avoid_when': '不宜采用的场面'}
+    prefix = '本章专用的已核验开篇参考（recover），按本章所需选用：'
+    copy = prefix + '\n'.join(f'{label}：{pattern[key]}' for key, label in labels.items())
+    adapted = prefix + '读者期待：小满会把话问出口吗？'
+    intent = '让两人吃完饭再问起借车的事。'
+    write(tmp_path, 'planning/writer_preferences.json', {'chapters': {'0001': [copy, adapted, intent]}})
+    (tmp_path / 'planning/chapters').mkdir(parents=True, exist_ok=True)
+    for selected in ([], ['recover']):
+        write(tmp_path, 'planning/chapters/0001.json', {'goal': '在桥头一起吃午饭。', 'intent': intent,
+                                                      'reference_ids': selected})
+        cli(tmp_path, 'prepare-context', '--scope', 'mvp', '--chapter', '0001')
+        brief = (tmp_path / 'cache/writer-brief/planned-opening/0001.md').read_text(encoding='utf8')
+        context = (tmp_path / 'learning/context/mvp.md').read_text(encoding='utf8')
+        for text in (brief, context):
+            assert text.count(pattern['reader_expectation']) == 1
+            assert text.count(pattern['payoff']) == int(bool(selected))
+        assert brief.count(intent) == 1 and adapted in brief

@@ -36,6 +36,18 @@ def rhythm_note(pattern, guidance):
     return '\n'.join(lines)
 
 
+def copied_opening_preference(preference, opening):
+    """Recognize the unedited, generated copy stored in older chapter preferences."""
+    if not opening:
+        return False
+    prefix = f"本章专用的已核验开篇参考（{opening['candidate_id']}），按本章所需选用："
+    if not preference.startswith(prefix):
+        return False
+    saved = preference[len(prefix):].strip().splitlines()
+    verified = rhythm_note(opening['rhythm_pattern'], '').splitlines()
+    return sorted(saved) == sorted(verified)
+
+
 def mechanism_scopes(item):
     scopes = item.get('scopes') or ()
     dimension = item.get('dimension')

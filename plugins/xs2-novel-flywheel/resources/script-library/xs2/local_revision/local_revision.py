@@ -457,8 +457,11 @@ def prepare(root,chapter,task_id,target='',context_path='cache/story-support/con
         source['review_feedback_version'] = 1
     if blind_scenes and previous_source is None and scoped_review and not fixed:
         source['blind_tie_policy'] = blind.tie_policy(authored, source['paragraphs'])
+        source['blind_linked_edits'] = True
     elif previous_source and 'blind_tie_policy' in previous_source:
         source['blind_tie_policy'] = previous_source['blind_tie_policy']
+        if previous_source.get('blind_linked_edits'):
+            source['blind_linked_edits'] = True
     binding={'schema':1,'task_id':task_id,'chapter_number':chapter,'body_path':body_path,'body_sha256':sha(raw),
              'book_contract_sha256':frozen['sha256'],'state':state(root),'context_path':context_path,'reference_path':reference_path,'feedback_path':feedback,
              'files':source_files(root,chapter,context_path,reference_path,feedback,(source.get('confirmed_reader') or {}).get('source_paths',()),body_path=body_path),
@@ -1216,7 +1219,7 @@ def local_rephrases(source, edits):
 def blind_packet(source, edits, windows, seed):
     return blind.packet(source['source_body'], edits, windows, seed, patches,
                         required=source.get('zhuque_review', {}).get('required', False),
-                        policy=source.get('blind_tie_policy'))
+                        policy=source.get('blind_tie_policy'), linked_edits=source.get('blind_linked_edits', False))
 
 
 def length_work(root,b,source):

@@ -197,3 +197,34 @@ def test_blind_revision_hint_names_only_new_paragraphs_of_exact_accepted_current
     write(tmp_path, folder + '/receipt.json', {**receipt, 'after_sha256': sha(old_path)})
     out = m.prepare(tmp_path, '0001', 'without-proven-addition', parallel=True, protocol=2)
     assert json.loads((tmp_path / out['reader_blind_model']).read_bytes())['new_passage_refs'] == []
+
+
+@pytest.mark.parametrize(('old_paragraphs', 'expected'), [
+    (['旧起因。', '她把信放下。', '门铃响了。', '他回头。'], ['p0001']),
+    (['她把信放下。', '她原以为门外等的是姐姐。', '门铃响了。', '他回头。'], ['p0001', 'p0002']),
+    (['她把信放下。', '门铃忽然响了一声。', '他回头。'], ['p0001', 'p0002', 'p0003']),
+    (['她把信放下。', '门铃响了。', '他回头。', '她却没有看他。'], ['p0003']),
+])
+def test_pacing_reader_can_check_current_text_around_cuts(tmp_path, old_paragraphs, expected):
+    m = review()
+    book(tmp_path)
+    target = 'story/0001/chapter.md'
+    body = '她把信放下。\n\n门铃响了。\n\n他回头。'
+    current = write(tmp_path, target, body)
+    current_sha = hashlib.sha256(current.read_bytes()).hexdigest()
+    contract = m.book_contract.digest(m.book_contract.resolve(tmp_path))
+    for task, text in [('edit', '\n\n'.join(old_paragraphs)), ('keep', body)]:
+        folder = f'cache/local-revision/{task}'
+        source = write(tmp_path, folder + '/source.md', text)
+        before = hashlib.sha256(source.read_bytes()).hexdigest()
+        write(tmp_path, folder + '/source-binding.json',
+              {'task_id': task, 'body_path': target, 'body_sha256': before})
+        write(tmp_path, folder + '/receipt.json', {'task_id': task, 'accepted': True,
+              'book_contract_sha256': contract, 'before_sha256': before, 'after_sha256': current_sha})
+
+    out = m.prepare(tmp_path, '0001', 'review-cut', parallel=True, protocol=2, pacing_review=True)
+    view = json.loads((tmp_path / out['reader_blind_model']).read_bytes())
+    assert view['new_passage_refs'] == []
+    assert view['revision_context_refs'] == expected
+    assert all(text not in str(view) for text in old_paragraphs if text not in body)
+    assert current.read_text(encoding='utf8') == body

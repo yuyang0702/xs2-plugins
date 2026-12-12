@@ -1258,7 +1258,7 @@ def render_adopted_contexts():
             render(scope)
 
 
-def render(scope, chapter=None):
+def render(scope, chapter=None, *, draft_mode=None):
     from reference_choices import (DIMENSION_NAMES, active_blueprint, chapter_selection, fingerprint,
                                    library_opening, mechanism_scopes, rhythm_note, rhythm_pattern, text)
     lines = ["# 用户已选写法（创作参考）", "",
@@ -1359,12 +1359,20 @@ def render(scope, chapter=None):
             writer_notes.append('\n'.join(dialogue_lines))
         has_reference = has_reference or bool(dialogue_receipt['applied'])
     opening = library_opening(Path.cwd(), chapter) if scope in {'mvp', 'polish', 'post-hoc'} else {}
-    if opening:
+    if opening and opening['candidate_id'] not in candidate_ids:
         has_reference = True
-        note = rhythm_note(opening['rhythm_pattern'], '')
+        plan_file = f'planning/chapters/{chapter}.json'
+        plan = load(plan_file) if path(plan_file).is_file() else {}
+        pattern = opening['rhythm_pattern']
+        if plan.get('goal') and pattern.get('reader_expectation'):
+            # A library match by chapter number does not adopt its plot or intensity.
+            note = ('参考中的读者期待：' + pattern['reader_expectation'] + '\n'
+                    '按本章人物眼下要办的事选用这个节奏。铺垫和回应都从章案已有的动作取材，'
+                    '兑现的时机与强度服从章案。场面不合时可略过。')
+        else:
+            note = rhythm_note(pattern, '')
         lines.extend(['', '## 所选写法库对应章的开篇节奏', note])
-        if opening['candidate_id'] not in candidate_ids:
-            writer_notes.append('对应章的开篇节奏，按本书已有事件取舍。\n' + note)
+        writer_notes.append(note)
     if not has_reference:
         lines.append("本阶段没有已选参考写法，按作者原创设定正常创作。")
     objectives=reading().for_book(Path.cwd()) if active and any(r.get('reading_objectives') for r in blueprint.get('mechanisms',[])) else None
@@ -1393,10 +1401,13 @@ def render(scope, chapter=None):
                                             "reference_ids": selected_ids, "selection_source": selection_source,
                                             "task_id": os.environ.get('TASK_ID', ''),
                                             "context_sha256": digest("\n".join(lines) + "\n")})
+    if scope == 'mvp' and draft_mode is not None:
+        prepare_writer_brief(chapter, writer_notes, opening=opening, draft_mode=draft_mode)
     return writer_notes
 
 
-def prepare_writer_brief(chapter, writer_notes, *, draft_mode='preserve'):
+def prepare_writer_brief(chapter, writer_notes, *, opening=None, draft_mode='preserve'):
+    from reference_choices import copied_opening_preference
     preferences = "planning/writer_preferences.json"
     if not path(preferences).is_file():
         return
@@ -1416,7 +1427,12 @@ def prepare_writer_brief(chapter, writer_notes, *, draft_mode='preserve'):
     for item in plan.get("setup") or []:
         lines.append(item if isinstance(item, str) else json.dumps(item, ensure_ascii=False))
     lines.extend(prefs.get("continuity", []))
-    lines.extend(prefs.get("chapters", {}).get(chapter, []))
+    chapter_instructions = [plan.get('intent'), *prefs.get('chapters', {}).get(chapter, [])]
+    for instruction in chapter_instructions:
+        # Older plans can start with an entire preference before the plot synopsis.
+        if (instruction and instruction not in lines and not plan['goal'].startswith(instruction + ' ')
+                and not copied_opening_preference(instruction, opening)):
+            lines.append(instruction)
     previous = path(f"story/{int(chapter)-1:04d}/chapter.md")
     if previous.is_file():
         paragraphs = previous.read_text(encoding="utf-8-sig").strip().split("\n\n")
@@ -1502,7 +1518,7 @@ def main():
     prepare_parser.add_argument("--scope", choices=sorted(SCOPES), required=True)
     prepare_parser.add_argument("--chapter", default=None)
     prepare_parser.add_argument("--draft-mode", choices=("fresh", "preserve"), default="preserve")
-    prepare_parser.set_defaults(handler=lambda args: render(args.scope, args.chapter))
+    prepare_parser.set_defaults(handler=lambda args: render(args.scope, args.chapter, draft_mode=args.draft_mode))
     analyze_parser = commands.add_parser("analyze-dimensions")
     analyze_parser.set_defaults(handler=analyze_dimensions)
     validate_parser = commands.add_parser("validate-analysis")
@@ -1515,9 +1531,7 @@ def main():
     originality_parser.set_defaults(handler=check_originality)
     args = root.parse_args()
     try:
-        result = args.handler(args)
-        if args.command == "prepare-context" and args.scope == "mvp":
-            prepare_writer_brief(args.chapter, result, draft_mode=args.draft_mode)
+        args.handler(args)
     except (ValueError, KeyError, TypeError, OSError) as exc:
         print(f"参考学习未完成：{exc}", file=sys.stderr)
         raise SystemExit(1)
